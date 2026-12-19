@@ -46,7 +46,7 @@ func (s *BaseController) Prepare() {
 	timeNowUnix := time.Now().Unix()
 	if !(md5Key != "" && (math.Abs(float64(timeNowUnix-int64(timestamp))) <= 20) && (crypt.Md5(configKey+strconv.Itoa(timestamp)) == md5Key)) {
 		if s.GetSession("auth") != true {
-			s.Redirect(beego.AppConfig.String("web_base_url")+"/login/meteor", 302)
+			s.Redirect(LoginPath(), 302)
 		}
 	} else {
 		s.SetSession("isAdmin", true)
@@ -61,7 +61,6 @@ func (s *BaseController) Prepare() {
 	} else {
 		s.Data["isAdmin"] = true
 	}
-	s.Data["https_just_proxy"], _ = beego.AppConfig.Bool("https_just_proxy")
 	s.Data["allow_user_login"], _ = beego.AppConfig.Bool("allow_user_login")
 	s.Data["allow_flow_limit"], _ = beego.AppConfig.Bool("allow_flow_limit")
 	s.Data["allow_rate_limit"], _ = beego.AppConfig.Bool("allow_rate_limit")
@@ -97,8 +96,10 @@ func (s *BaseController) display(tpl ...string) {
 	if bridge.ServerTlsEnable {
 		tlsPort := strconv.Itoa(beego.AppConfig.DefaultInt("tls_bridge_port", 8025))
 		s.Data["tls_p"] = tlsPort
+		s.Data["tls_enable"] = true
 		s.Data["p1"] = strconv.Itoa(server.Bridge.TunnelPort) + " / " + tlsPort
 	} else {
+		s.Data["tls_enable"] = false
 		s.Data["p1"] = strconv.Itoa(server.Bridge.TunnelPort)
 	}
 

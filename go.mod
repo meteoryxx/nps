@@ -10,10 +10,12 @@ require (
 	github.com/fatih/color v1.18.0
 	github.com/golang/snappy v0.0.3
 	github.com/google/uuid v1.6.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/kardianos/service v1.2.0
 	github.com/panjf2000/ants/v2 v2.4.2
 	github.com/pkg/errors v0.9.1
 	github.com/shirou/gopsutil/v3 v3.23.10
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/xtaci/kcp-go v5.4.20+incompatible
 	golang.org/x/net v0.0.0-20210405180319-a5a99cb37ef4
 )

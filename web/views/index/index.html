@@ -1,45 +1,46 @@
 <div class="wrapper wrapper-content">
     <div class="row">
         <div class="col-lg-3">
-            <div class="ibox float-e-margins">
-                <div class="ibox-title">
-                    <h5 langtag="word-connectionport"></h5>
-                </div>
+            <div class="ibox float-e-margins nps-kpi nps-kpi-1">
                 <div class="ibox-content">
-                    <h1 class="no-margins">{{.p1}}</h1>
+                    <div class="nps-kpi-main">
+                        <div class="nps-kpi-label" langtag="word-connectionport"></div>
+                        <div class="nps-kpi-value">{{.p1}}</div>
+                    </div>
+                    <span class="nps-kpi-ico"><i class="fa fa-plug"></i></span>
                 </div>
             </div>
         </div>
         <div class="col-lg-3">
-            <div class="ibox float-e-margins">
-                <div class="ibox-title">
-                    <h5 langtag="word-totalclients"></h5>
-                </div>
+            <div class="ibox float-e-margins nps-kpi nps-kpi-2">
                 <div class="ibox-content">
-                    <h1 class="no-margins">{{.data.clientCount}}</h1>
+                    <div class="nps-kpi-main">
+                        <div class="nps-kpi-label" langtag="word-totalclients"></div>
+                        <div class="nps-kpi-value">{{.data.clientCount}}</div>
+                    </div>
+                    <span class="nps-kpi-ico"><i class="fa fa-desktop"></i></span>
                 </div>
             </div>
         </div>
         <div class="col-lg-3">
-            <div class="ibox float-e-margins">
-                <div class="ibox-title">
-                {{/*<span class="label label-primary pull-right">今日</span>*/}}
-                    <h5 langtag="word-onlineclients"></h5>
-                </div>
+            <div class="ibox float-e-margins nps-kpi nps-kpi-3">
                 <div class="ibox-content">
-                    <h1 class="no-margins">{{.data.clientOnlineCount}}</h1>
-                {{/*<div class="stat-percent font-bold text-navy">44% <i class="fa fa-level-up"></i></div>*/}}
-                {{/*<small>新访客</small>*/}}
+                    <div class="nps-kpi-main">
+                        <div class="nps-kpi-label" langtag="word-onlineclients"></div>
+                        <div class="nps-kpi-value">{{.data.clientOnlineCount}}</div>
+                    </div>
+                    <span class="nps-kpi-ico"><i class="fa fa-signal"></i></span>
                 </div>
             </div>
         </div>
         <div class="col-lg-3">
-            <div class="ibox float-e-margins">
-                <div class="ibox-title">
-                    <h5 langtag="word-tcpconnections"></h5>
-                </div>
+            <div class="ibox float-e-margins nps-kpi nps-kpi-4">
                 <div class="ibox-content">
-                    <h1 class="no-margins">{{.data.tcpCount}}</h1>
+                    <div class="nps-kpi-main">
+                        <div class="nps-kpi-label" langtag="word-tcpconnections"></div>
+                        <div class="nps-kpi-value">{{.data.tcpCount}}</div>
+                    </div>
+                    <span class="nps-kpi-ico"><i class="fa fa-exchange-alt"></i></span>
                 </div>
             </div>
         </div>

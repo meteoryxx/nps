@@ -1,35 +1,39 @@
-<div class="row tile">
-    <div class="col-md-12 col-md-auto">
-        <div class="ibox float-e-margins">
-            <h3 class="ibox-title" langtag="page-hostadd"></h3>
-            <div class="ibox-content">
-                <form class="form-horizontal">
+<div class="wrapper wrapper-content nps-form-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <a class="nps-back" href="{{.web_base_url}}/index/hostlist"><i class="fa fa-arrow-left"></i> <span langtag="word-backtolist"></span></a>
+            <h2 langtag="page-hostadd"></h2>
+            <p langtag="info-hostpagedesc"></p>
+        </div>
+    </div>
+    <form class="form-horizontal nps-form" onsubmit="return false">
+        <!-- 域名与归属 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico"><i class="fa fa-globe"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-hostbase"></h4>
+                    <p langtag="info-hostbase"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
                     <div class="form-group">
                         <label class="control-label font-bold" langtag="word-clientid"></label>
                         <div class="col-sm-10">
-                            <select class="form-control" name="client_id" placeholder=""
-                                    langtag="word-belongclient"></select>
-                            <!--                            <input value="{{.client_id}}" class="form-control" type="text" name="client_id" placeholder="" langtag="word-clientid">-->
+                            <select class="form-control" name="client_id" placeholder="" langtag="word-belongclient" data-required="true"></select>
                         </div>
                     </div>
                     <div class="form-group">
                         <label class="control-label font-bold" langtag="word-remark"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="remark" placeholder="" langtag="word-remark">
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label class="control-label font-bold" langtag="word-bypassglobalpassword">免全局验证</label>
-                        <div class="col-sm-10">
-                            <input type="checkbox" name="bypass_global_password" value="true">
-                            <span class="help-block m-b-none" langtag="info-bypassglobalpassword">勾选后，通过此域名访问时将跳过全局密码验证。</span>
+                            <input class="form-control" type="text" name="remark" placeholder="" langtag="info-remarkplaceholder">
                         </div>
                     </div>
                     <div class="form-group">
                         <label class="control-label font-bold" langtag="word-host"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="host" placeholder=""
-                                   langtag="info-suchashost">
+                            <input class="form-control" type="text" name="host" placeholder="" langtag="info-suchashost" data-required="true">
                         </div>
                     </div>
                     <div class="form-group" id="scheme">
@@ -42,7 +46,6 @@
                             </select>
                         </div>
                     </div>
-
                     <div class="form-group" id="AutoHttps">
                         <label class="control-label font-bold">自动HTTPS（301）</label>
                         <div class="col-sm-10">
@@ -52,28 +55,78 @@
                             </select>
                         </div>
                     </div>
+                    <div class="form-group nps-span-2">
+                        <label class="control-label font-bold" langtag="word-bypassglobalpassword"></label>
+                        <label class="nps-switch">
+                            <input type="checkbox" name="bypass_global_password" value="true">
+                            <span class="nps-switch-ui"></span>
+                            <span class="nps-switch-text" langtag="info-bypassglobalpassword"></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </section>
 
+        <!-- HTTPS 证书 -->
+        <section class="nps-card nps-form-section" id="cert_card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-violet"><i class="fa fa-lock"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-httpscert"></h4>
+                    <p langtag="info-httpscert"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
                     <div class="form-group" id="cert_file">
                         <label class="control-label font-bold" langtag="word-httpscert"></label>
                         <div class="col-sm-10">
                             <textarea rows="6" class="form-control" type="text" name="cert_file_path" id="pemText"
-                                      placeholder="请将证书文件拖拽或将内容复制粘贴到此处，证书文件格式为：xxxx_example.com.pem。
-或者配置证书文件路径。"></textarea>
+                                      placeholder="请将证书文件拖拽或将内容复制粘贴到此处，证书文件格式为：xxxx_example.com.pem。&#10;或者配置证书文件路径。"></textarea>
                         </div>
                     </div>
                     <div class="form-group" id="key_file">
                         <label class="control-label font-bold" langtag="word-httpskey"></label>
                         <div class="col-sm-10">
                             <textarea rows="6" class="form-control" type="text" name="key_file_path" id="pemKey"
-                                      placeholder="请将私钥文件拖拽或复制粘贴到此处，证书秘钥格式为：xxxx_example.com.key。
-或者配置秘钥文件路径。"></textarea>
+                                      placeholder="请将私钥文件拖拽或复制粘贴到此处，证书秘钥格式为：xxxx_example.com.key。&#10;或者配置秘钥文件路径。"></textarea>
                         </div>
                     </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 路由与转发 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-blue"><i class="fa fa-route"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-routing"></h4>
+                    <p langtag="info-hostrouting"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
                     <div class="form-group">
                         <label class="control-label font-bold" langtag="word-urlroute"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="location" placeholder=""
-                                   langtag="info-unrestricted">
+                            <input class="form-control" type="text" name="location" placeholder="" langtag="info-locationplaceholder">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="control-label font-bold" langtag="word-pathrewrite"></label>
+                        <div class="col-sm-10">
+                            <input class="form-control" type="text" name="path_rewrite" value="{{.h.PathRewrite}}"
+                                   placeholder="/newpath">
+                            <span class="help-block m-b-none" langtag="info-pathrewrite"></span>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="control-label font-bold" langtag="word-redirecturl"></label>
+                        <div class="col-sm-10">
+                            <input class="form-control" type="text" name="redirect_url" value="{{.h.RedirectURL}}"
+                                   placeholder="https://example.com/new">
+                            <span class="help-block m-b-none" langtag="info-redirecturl"></span>
                         </div>
                     </div>
                     {{if eq true .allow_local_proxy}}
@@ -87,49 +140,78 @@
                         </div>
                     </div>
                     {{end}}
-                    <div class="form-group">
+                    <div class="form-group nps-span-2">
                         <label class="control-label font-bold" langtag="word-target"></label>
                         <div class="col-sm-10">
-                            <textarea class="form-control" rows="4" type="text" name="target" placeholder=""
-                                      langtag="info-suchasiplist"></textarea>
+                            <textarea class="form-control" rows="4" type="text" name="target" placeholder="" langtag="info-suchasiplist" data-required="true"></textarea>
                             <span class="help-block m-b-none" langtag="info-targethost"></span>
-
                         </div>
                     </div>
-                    <div class="form-group" id="header">
+                </div>
+            </div>
+        </section>
+
+        <!-- 请求头改写 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-amber"><i class="fa fa-heading"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-requestheaders"></h4>
+                    <p langtag="info-hostheaders"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
+                    <div class="form-group nps-span-2" id="header">
                         <label class="control-label font-bold" langtag="word-requestheader"></label>
                         <div class="col-sm-10">
                             <textarea class="form-control" rows="4" type="text" name="header"
                                       placeholder="Cache-Control: no-cache"></textarea>
                             <span class="help-block m-b-none" langtag="info-header"></span>
                         </div>
-
                     </div>
                     <div class="form-group" id="hostchange">
                         <label class="control-label font-bold" langtag="word-requesthost"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" value="" type="text" name="hostchange" placeholder=""
-                                   langtag="word-requesthost">
+                            <input class="form-control" value="" type="text" name="hostchange" placeholder="" langtag="word-requesthost">
                         </div>
                     </div>
-                    <div class="hr-line-dashed"></div>
-                    <div class="form-group">
-                        <div class="col-sm-4 col-sm-offset-2">
-                            <button class="btn btn-success" type="button"
-                                    onclick="submitform('add', '{{.web_base_url}}/index/addhost', $('form').serializeArray())">
-                                <i class="fa fa-fw fa-lg fa-check-circle"></i> <span langtag="word-add"></span>
-                            </button>
-                        </div>
-                    </div>
-                </form>
+                </div>
             </div>
+        </section>
+
+        <div class="nps-save-bar">
+            <span class="nps-dirty" data-nps-dirty-hint><i class="fa fa-circle"></i><span langtag="info-unsavedchanges"></span></span>
+            <a class="btn btn-white" href="{{.web_base_url}}/index/hostlist"><span langtag="word-cancel"></span></a>
+            <button class="btn btn-success" type="button"
+                    onclick="submitform('add', '{{.web_base_url}}/index/addhost', $('form').serializeArray())">
+                <i class="fa fa-check"></i><span langtag="word-add"></span>
+            </button>
         </div>
-    </div>
+    </form>
 </div>
 <script>
     $(function () {
         const pemText = document.getElementById("pemText");
         const pemKey = document.getElementById("pemKey");
+
+        // 按协议模式显示 / 隐藏 HTTPS 相关配置
+        function applyScheme() {
+            var v = $("#scheme_select").val();
+            if (v == "all" || v == "https") {
+                $("#cert_file").css("display", "block");
+                $("#key_file").css("display", "block");
+                $("#AutoHttps").css("display", "block");
+                $("#cert_card").show();
+            } else {
+                $("#cert_file").css("display", "none");
+                $("#key_file").css("display", "none");
+                $("#AutoHttps").css("display", "none");
+                $("#cert_card").hide();
+            }
+        }
+        applyScheme();
+        $("#scheme_select").on("change", applyScheme);
 
         // 阻止浏览器默认打开文件的行为
         document.addEventListener("dragover", function (event) {
@@ -143,9 +225,6 @@
 
             reader.onload = function (e) {
                 pemText.value = e.target.result;
-                console.log("上传pem")
-                $('#edit_form').data('bootstrapValidator').updateStatus('pemText', 'NOT_VALIDATED');
-                $('#edit_form').data('bootstrapValidator').validateField('pemText');
             }
 
             reader.readAsText(file);
@@ -158,25 +237,10 @@
 
             reader.onload = function (e) {
                 pemKey.value = e.target.result;
-                $('#edit_form').data('bootstrapValidator').updateStatus('pemKey', 'NOT_VALIDATED');
-                $('#edit_form').data('bootstrapValidator').validateField('pemKey');
             }
 
             reader.readAsText(file);
         });
-
-
-        $("#scheme_select").on("change", function () {
-            if ($("#scheme_select").val() == "all" || $("#scheme_select").val() == "https") {
-                $("#cert_file").css("display", "block")
-                $("#key_file").css("display", "block")
-                $("#AutoHttps").css("display", "block")
-            } else {
-                $("#cert_file").css("display", "none")
-                $("#key_file").css("display", "none")
-                $("#AutoHttps").css("display", "none")
-            }
-        })
 
         getClientList();
     })

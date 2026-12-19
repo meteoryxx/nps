@@ -3,6 +3,7 @@ package conn
 import (
 	"bufio"
 	"bytes"
+	"crypto/tls"
 	"ehang.io/nps/lib/goroutine"
 	"encoding/binary"
 	"encoding/json"
@@ -151,6 +152,8 @@ func (s *Conn) SetAlive(tp string) {
 		//conn.SetKeepAlivePeriod(time.Duration(2 * time.Second))
 	case *pmux.PortConn:
 		s.Conn.(*pmux.PortConn).SetReadDeadline(time.Time{})
+	case *tls.Conn:
+		s.Conn.(*tls.Conn).SetReadDeadline(time.Time{})
 	}
 }
 
@@ -163,7 +166,42 @@ func (s *Conn) SetReadDeadlineBySecond(t time.Duration) {
 		s.Conn.(*net.TCPConn).SetReadDeadline(time.Now().Add(time.Duration(t) * time.Second))
 	case *pmux.PortConn:
 		s.Conn.(*pmux.PortConn).SetReadDeadline(time.Now().Add(time.Duration(t) * time.Second))
+	case *tls.Conn:
+		s.Conn.(*tls.Conn).SetReadDeadline(time.Now().Add(time.Duration(t) * time.Second))
 	}
+}
+
+// ClearReadDeadline 清除读超时限制
+func (s *Conn) ClearReadDeadline() {
+	switch s.Conn.(type) {
+	case *kcp.UDPSession:
+		s.Conn.(*kcp.UDPSession).SetReadDeadline(time.Time{})
+	case *net.TCPConn:
+		s.Conn.(*net.TCPConn).SetReadDeadline(time.Time{})
+	case *pmux.PortConn:
+		s.Conn.(*pmux.PortConn).SetReadDeadline(time.Time{})
+	case *tls.Conn:
+		s.Conn.(*tls.Conn).SetReadDeadline(time.Time{})
+	}
+}
+
+// ReadFlagOrMac 读取一个4字节标志帧。
+// 若该帧为 NEW_MAC 标识，则继续读取其后的 MAC 地址内容；
+// 否则原样返回该标志。用于在一次读取中区分"连接类型"与"MAC上报"两种帧。
+func (s *Conn) ReadFlagOrMac() (flag string, mac string, err error) {
+	buf := make([]byte, 4)
+	if err = binary.Read(s.Conn, binary.LittleEndian, &buf); err != nil {
+		return "", "", err
+	}
+	flag = string(buf)
+	if flag == common.NEW_MAC {
+		m, e := s.GetMacAddress()
+		if e != nil {
+			return flag, "", e
+		}
+		return flag, common.NormalizeMac(m), nil
+	}
+	return flag, "", nil
 }
 
 //get link info from conn
@@ -200,7 +238,6 @@ func (s *Conn) GetHealthInfo() (info string, status bool, err error) {
 //get task info
 func (s *Conn) GetHostInfo() (h *file.Host, err error) {
 	err = s.getInfo(&h)
-	h.Id = int(file.GetDb().JsonDb.GetHostId())
 	h.Flow = new(file.Flow)
 	h.NoStore = true
 	return
@@ -221,7 +258,6 @@ func (s *Conn) GetConfigInfo() (c *file.Client, err error) {
 //get task info
 func (s *Conn) GetTaskInfo() (t *file.Tunnel, err error) {
 	err = s.getInfo(&t)
-	t.Id = int(file.GetDb().JsonDb.GetTaskId())
 	t.NoStore = true
 	t.Flow = new(file.Flow)
 	return
@@ -251,6 +287,35 @@ func (s *Conn) SendInfo(t interface{}, flag string) (int, error) {
 	}
 	binary.Write(raw, binary.LittleEndian, lenBytes)
 	return s.Write(raw.Bytes())
+}
+
+// SendMacAddress 上报客户端本机MAC地址
+func (s *Conn) SendMacAddress(mac string) error {
+	raw := bytes.NewBuffer([]byte{})
+	binary.Write(raw, binary.LittleEndian, []byte(common.NEW_MAC))
+	b, err := GetLenBytes([]byte(mac))
+	if err != nil {
+		return err
+	}
+	raw.Write(b)
+	_, err = s.Write(raw.Bytes())
+	return err
+}
+
+// GetMacAddress 读取客户端上报的MAC地址
+func (s *Conn) GetMacAddress() (string, error) {
+	l, err := s.GetLen()
+	if err != nil {
+		return "", err
+	}
+	if l < 0 || l > 128 {
+		return "", errors.New("read mac length error")
+	}
+	buf := make([]byte, l)
+	if _, err = s.ReadLen(l, buf); err != nil {
+		return "", err
+	}
+	return string(buf), nil
 }
 
 //get task info
@@ -374,7 +439,7 @@ func SetUdpSession(sess *kcp.UDPSession) {
 
 //conn1 mux conn
 func CopyWaitGroup(conn1, conn2 net.Conn, crypt bool, snappy bool, rate *rate.Rate,
-	flow *file.Flow, isServer bool, rb []byte, task *file.Tunnel) {
+	flow *file.Flow, isServer bool, rb []byte, task *file.Tunnel, host *file.Host) {
 	//var in, out int64
 	//var wg sync.WaitGroup
 	connHandle := GetConn(conn1, crypt, snappy, rate, isServer)
@@ -397,7 +462,7 @@ func CopyWaitGroup(conn1, conn2 net.Conn, crypt bool, snappy bool, rate *rate.Ra
 	//}
 	wg := new(sync.WaitGroup)
 	wg.Add(1)
-	err := goroutine.CopyConnsPool.Invoke(goroutine.NewConns(connHandle, conn2, flow, wg, task))
+	err := goroutine.CopyConnsPool.Invoke(goroutine.NewConns(connHandle, conn2, flow, wg, task, host))
 	wg.Wait()
 	if err != nil {
 		logs.Error(err)

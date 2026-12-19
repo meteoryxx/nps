@@ -1,0 +1,155 @@
+<div class="wrapper wrapper-content animated fadeInRight">
+    <div class="row">
+        <div class="col-lg-12">
+            <div class="ibox float-e-margins">
+                <div class="ibox-title">
+                    <h5>登录封禁管理</h5>
+                    <div class="ibox-tools">
+                        <a class="collapse-link">
+                            <i class="fa fa-chevron-up"></i>
+                        </a>
+                        <a class="close-link">
+                            <i class="fa fa-times"></i>
+                        </a>
+                    </div>
+                </div>
+
+                <div class="ibox-content" style="padding-top: 10px;">
+                    <div id="toolbar" class="mb-2">
+                        <a class="btn btn-danger dim" onclick="unbanAll()">
+                            <i class="fa fa-fw fa-lg fa-eraser"></i> 清除全部
+                        </a>
+                        <a class="btn btn-primary dim ml-2" onclick="cleanList()">
+                            <i class="fa fa-fw fa-lg fa-sync"></i> 清理过期
+                        </a>
+                    </div>
+
+                    <table id="table" class="table table-striped table-bordered table-hover"></table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    $(function() {
+        $('#table').bootstrapTable({
+            toolbar: "#toolbar",
+            method: 'post',
+            url: '{{.web_base_url}}/global/getbanlist',
+            contentType: "application/x-www-form-urlencoded",
+            striped: true,
+            showHeader: true,
+            showColumns: true,
+            showRefresh: true,
+            pagination: false,
+            sidePagination: 'client',
+            cookie: true,
+            cookieIdTable: 'banlist',
+            cookieStorage: 'localStorage',
+            responseHandler: function(res) {
+                if (res && Array.isArray(res.rows)) {
+                    return res.rows;
+                }
+                if (Array.isArray(res)) {
+                    return res;
+                }
+                return [];
+            },
+            columns: [
+                {
+                    field: 'key',
+                    title: 'Key',
+                    sortable: true
+                },
+                {
+                    field: 'ban_type',
+                    title: '类型',
+                    sortable: true,
+                    formatter: function(value) {
+                        if (value === 'ip') {
+                            return '<span class="label label-info">IP</span>';
+                        } else {
+                            return '<span class="label label-warning">用户名</span>';
+                        }
+                    }
+                },
+                {
+                    field: 'fail_times',
+                    title: '失败次数',
+                    sortable: true
+                },
+                {
+                    field: 'is_banned',
+                    title: '状态',
+                    sortable: true,
+                    formatter: function(value) {
+                        if (value) {
+                            return '<span class="label label-danger">已封禁</span>';
+                        } else {
+                            return '<span class="label label-success">正常</span>';
+                        }
+                    }
+                },
+                {
+                    field: 'last_login_time',
+                    title: '最后尝试时间',
+                    sortable: true
+                },
+                {
+                    field: 'operate',
+                    title: '操作',
+                    formatter: function(value, row) {
+                        return '<a class="btn btn-danger btn-xs btn-unban" data-key="' + (row.key || '') + '">' +
+                            '<i class="fa fa-trash"></i> 解封</a>';
+                    }
+                }
+            ]
+        });
+
+        $('#table').on('click', '.btn-unban', function() {
+            var key = $(this).data('key');
+            unbanItem(key);
+        });
+    });
+
+    function unbanAll() {
+        if (!confirm('确定要清除所有封禁记录吗？')) return;
+        $.ajax({
+            type: "POST",
+            url: "{{.web_base_url}}/global/unbanall",
+            success: function(res) {
+                showMsg('已清除所有封禁记录', 'success', 1000);
+                $('#table').bootstrapTable('refresh');
+            }
+        });
+    }
+
+    function cleanList() {
+        $.ajax({
+            type: "POST",
+            url: "{{.web_base_url}}/global/banclean",
+            success: function(res) {
+                showMsg('已清理过期记录', 'success', 1000);
+                $('#table').bootstrapTable('refresh');
+            }
+        });
+    }
+
+    function unbanItem(key) {
+        if (!confirm('确定要解除该记录的封禁吗？')) return;
+        $.ajax({
+            type: "POST",
+            url: "{{.web_base_url}}/global/unban",
+            data: { key: key },
+            success: function(res) {
+                if (res.status) {
+                    showMsg('解封成功', 'success', 1000);
+                    $('#table').bootstrapTable('refresh');
+                } else {
+                    showMsg('解封失败: ' + (res.msg || ''), 'error', 3000);
+                }
+            }
+        });
+    }
+</script>

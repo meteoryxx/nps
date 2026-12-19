@@ -42,18 +42,27 @@ type JsonDb struct {
 
 func (s *JsonDb) LoadTaskFromJsonFile() {
 	loadSyncMapFromFile(s.TaskFilePath, func(v string) {
-		var err error
 		post := new(Tunnel)
 		if json.Unmarshal([]byte(v), &post) != nil {
 			return
 		}
-		if post.Client, err = s.GetClient(post.Client.Id); err != nil {
-			return
-		}
-		s.Tasks.Store(post.Id, post)
+		// 先推进 ID 水位：即使该记录因客户端缺失被跳过，后续新建任务也不能撞号
 		if post.Id > int(s.TaskIncreaseId) {
 			s.TaskIncreaseId = int32(post.Id)
 		}
+		if post.Flow == nil {
+			post.Flow = new(Flow)
+		}
+		if post.Target == nil {
+			post.Target = &Target{}
+		}
+		client, err := s.resolveStoredClient(post.Client)
+		if err != nil {
+			logs.Warn("skip task %d: %v", post.Id, err)
+			return
+		}
+		post.Client = client
+		s.Tasks.Store(post.Id, post)
 	})
 }
 
@@ -79,18 +88,27 @@ func (s *JsonDb) LoadClientFromJsonFile() {
 
 func (s *JsonDb) LoadHostFromJsonFile() {
 	loadSyncMapFromFile(s.HostFilePath, func(v string) {
-		var err error
 		post := new(Host)
 		if json.Unmarshal([]byte(v), &post) != nil {
 			return
 		}
-		if post.Client, err = s.GetClient(post.Client.Id); err != nil {
-			return
-		}
-		s.Hosts.Store(post.Id, post)
+		// 先推进 ID 水位：即使该记录因客户端缺失被跳过，后续新建域名记录也不能撞号
 		if post.Id > int(s.HostIncreaseId) {
 			s.HostIncreaseId = int32(post.Id)
 		}
+		if post.Flow == nil {
+			post.Flow = new(Flow)
+		}
+		if post.Target == nil {
+			post.Target = &Target{}
+		}
+		client, err := s.resolveStoredClient(post.Client)
+		if err != nil {
+			logs.Warn("skip host %d: %v", post.Id, err)
+			return
+		}
+		post.Client = client
+		s.Hosts.Store(post.Id, post)
 	})
 }
 
@@ -101,6 +119,8 @@ func (s *JsonDb) LoadGlobalFromJsonFile() {
 			return
 		}
 		s.Global = post
+		// 从 global.json 恢复 ID 计数器水位（防 NoStore 对象重启后 ID 漂移）
+		s.RestoreIdsFromGlobal()
 	})
 }
 
@@ -111,6 +131,19 @@ func (s *JsonDb) GetClient(id int) (c *Client, err error) {
 	}
 	err = errors.New("未找到客户端")
 	return
+}
+
+// resolveStoredClient 解析 Tunnel/Host 内嵌的 Client。
+// 本机客户端（Id=-1）永远不会出现在 Clients 映射里（它只在内存中虚拟构造），
+// 因此返回一个新的虚拟本机客户端；其余客户端仍按原逻辑查表。
+func (s *JsonDb) resolveStoredClient(c *Client) (*Client, error) {
+	if c == nil {
+		return nil, errors.New("missing client")
+	}
+	if c.Id == common.LOCALHOST_CLIENT_ID {
+		return NewLocalhostClient(), nil
+	}
+	return s.GetClient(c.Id)
 }
 
 var hostLock sync.Mutex
@@ -146,15 +179,56 @@ func (s *JsonDb) StoreGlobalToJsonFile() {
 }
 
 func (s *JsonDb) GetClientId() int32 {
-	return atomic.AddInt32(&s.ClientIncreaseId, 1)
+	id := atomic.AddInt32(&s.ClientIncreaseId, 1)
+	s.syncIdToGlobal()
+	return id
 }
 
 func (s *JsonDb) GetTaskId() int32 {
-	return atomic.AddInt32(&s.TaskIncreaseId, 1)
+	id := atomic.AddInt32(&s.TaskIncreaseId, 1)
+	s.syncIdToGlobal()
+	return id
 }
 
 func (s *JsonDb) GetHostId() int32 {
-	return atomic.AddInt32(&s.HostIncreaseId, 1)
+	id := atomic.AddInt32(&s.HostIncreaseId, 1)
+	s.syncIdToGlobal()
+	return id
+}
+
+// syncIdToGlobal 将 ID 计数器镜像到 Global（随 global.json 持久化）。
+// NoStore 隧道等临时对象不落 tasks.json，计数器若只从 tasks.json 恢复，
+// 重启后会分配重复 ID，导致流量统计等按 ID 关联的历史数据错乱。
+func (s *JsonDb) syncIdToGlobal() {
+	if s.Global == nil {
+		return
+	}
+	// Global 的读写由 globalLock 保护；此处用原子读避免高频加锁
+	if t := atomic.LoadInt32(&s.TaskIncreaseId); t > s.Global.TaskIncreaseId {
+		s.Global.TaskIncreaseId = t
+	}
+	if c := atomic.LoadInt32(&s.ClientIncreaseId); c > s.Global.ClientIncreaseId {
+		s.Global.ClientIncreaseId = c
+	}
+	if h := atomic.LoadInt32(&s.HostIncreaseId); h > s.Global.HostIncreaseId {
+		s.Global.HostIncreaseId = h
+	}
+}
+
+// RestoreIdsFromGlobal 启动时从 global.json 恢复计数器水位（取两者较大值，防回退）
+func (s *JsonDb) RestoreIdsFromGlobal() {
+	if s.Global == nil {
+		return
+	}
+	if s.Global.TaskIncreaseId > s.TaskIncreaseId {
+		s.TaskIncreaseId = s.Global.TaskIncreaseId
+	}
+	if s.Global.ClientIncreaseId > s.ClientIncreaseId {
+		s.ClientIncreaseId = s.Global.ClientIncreaseId
+	}
+	if s.Global.HostIncreaseId > s.HostIncreaseId {
+		s.HostIncreaseId = s.Global.HostIncreaseId
+	}
 }
 
 func loadSyncMapFromFile(filePath string, f func(value string)) {
@@ -184,8 +258,14 @@ func storeSyncMapToFile(m sync.Map, filePath string) {
 	file, err := os.Create(filePath + ".tmp")
 	// first create a temporary file to store
 	if err != nil {
-		panic(err)
+		logs.Error("store to file: create tmp file error: %v", err)
+		return
 	}
+	defer func() {
+		file.Close()
+		os.Remove(filePath + ".tmp")
+	}()
+	var writeErr bool
 	m.Range(func(key, value interface{}) bool {
 		var b []byte
 		var err error
@@ -208,9 +288,6 @@ func storeSyncMapToFile(m sync.Map, filePath string) {
 				return true
 			}
 			b, err = json.Marshal(obj)
-		//case *Glob:
-		//	obj := value.(*Glob)
-		//	b, err = json.Marshal(obj)
 		default:
 			return true
 		}
@@ -219,40 +296,54 @@ func storeSyncMapToFile(m sync.Map, filePath string) {
 		}
 		_, err = file.Write(b)
 		if err != nil {
-			panic(err)
+			logs.Error("store to file: write error: %v", err)
+			writeErr = true
+			return false
 		}
 		_, err = file.Write([]byte("\n" + common.CONN_DATA_SEQ))
 		if err != nil {
-			panic(err)
+			logs.Error("store to file: write separator error: %v", err)
+			writeErr = true
+			return false
 		}
 		return true
 	})
+	if writeErr {
+		return
+	}
 	_ = file.Sync()
 	_ = file.Close()
-	// must close file first, then rename it
 	err = os.Rename(filePath+".tmp", filePath)
 	if err != nil {
 		logs.Error(err, "store to file err, data will lost")
 	}
-	// replace the file, maybe provides atomic operation
 }
 
 func storeGlobalToFile(m *Glob, filePath string) {
 	file, err := os.Create(filePath + ".tmp")
 	// first create a temporary file to store
 	if err != nil {
-		panic(err)
+		logs.Error("store global to file: create tmp file error: %v", err)
+		return
 	}
+	defer func() {
+		file.Close()
+		os.Remove(filePath + ".tmp")
+	}()
 
 	var b []byte
 	b, err = json.Marshal(m)
+	if err != nil {
+		logs.Error("store global to file: marshal error: %v", err)
+		return
+	}
 	_, err = file.Write(b)
 	if err != nil {
-		panic(err)
+		logs.Error("store global to file: write error: %v", err)
+		return
 	}
 	_ = file.Sync()
 	_ = file.Close()
-	// must close file first, then rename it
 	err = os.Rename(filePath+".tmp", filePath)
 	if err != nil {
 		logs.Error(err, "store to file err, data will lost")

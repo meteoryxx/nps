@@ -20,6 +20,8 @@
                         <div id="toolbar">
                             <a href="{{.web_base_url}}/index/addhost?vkey={{.task_id}}&client_id={{.client_id}}" class="btn btn-primary dim">
                             <i class="fa fa-fw fa-lg fa-plus"></i> <span langtag="word-add"></span></a>
+                            <a href="#" onclick="batchDelete('{{.web_base_url}}/index/delhost');return false;" class="btn btn-danger dim">
+                            <i class="fa fa-fw fa-lg fa-trash"></i> <span langtag="word-batchdelete"></span></a>
                         </div>
                         <table id="taskList_table" class="table-striped table-hover"
                                data-mobile-responsive="true"></table>
@@ -100,7 +102,10 @@
             return {
                 "offset": params.offset,
                 "limit": params.limit,
-                "search": params.search
+                "search": params.search,
+                "sort": params.sort,
+                "order": params.order,
+                "client_id": {{if .client_id}}{{.client_id}}{{else}}0{{end}}
             }
         },
         search: true,
@@ -112,9 +117,11 @@
         pagination: true,//分页
         sidePagination: 'server',//服务器端分页
         pageNumber: 1,
-        pageList: [5, 10, 20, 50],//分页步进值
+        pageSize: npsPageSize.get(),//每页条数，优先使用上次选择
+        pageList: npsPageSize.list,//分页步进值
+        onPageChange: function (number, size) { npsPageSize.save(size); },
         detailView: true,
-        smartDisplay: true, // 智能显示 pagination 和 cardview 等
+        smartDisplay: false, // 始终显示完整的每页条数和分页栏
         onExpandRow: function () {$('body').setLang ('.detail-view');},
         onPostBody: function (data) { if ($(this)[0].locale != undefined ) $('body').setLang ('#table'); },
         detailFormatter: function (index, row, element) {
@@ -132,15 +139,22 @@
         //表格的列
         columns: [
             {
-                field: 'Id',//域值
-                title: '<span langtag="word-id"></span>',//标题
-                halign: 'center',
-                visible: true//false表示不显示
+                checkbox: true,
+                align: 'center',
+                valign: 'middle'
             },
             {
                 field: 'Id',//域值
+                title: '<span langtag="word-id"></span>',//标题
+                halign: 'center',
+                sortable: true,
+                visible: true//false表示不显示
+            },
+            {
+                field: 'ClientId',//域值
                 title: '<span langtag="word-clientid"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true,//false表示不显示
                 formatter: function (value, row, index) {
                     return row.Client.Id + '-' + row.Client.Remark
@@ -150,18 +164,21 @@
                 field: 'Remark',//域值
                 title: '<span langtag="word-remark"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true//false表示不显示
             },
             {
                 field: 'Client.VerifyKey',//域值
                 title: '<span langtag="word-verifykey"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true//false表示不显示
             },
             {
                 field: 'Host',//域值
                 title: '<span langtag="word-host"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true,//false表示不显示
                 formatter: function (value, row, index) {
                     return "<a href='http://" + row.Host  + "' target='_blank'>" + row.Host + "</a>"
@@ -171,6 +188,7 @@
                 field: 'Scheme',//域值
                 title: '<span langtag="word-scheme"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true,//false表示不显示
                 formatter: function (value, row, index) {
                     return '<span langtag="word-' +value+ '"></span>'
@@ -180,6 +198,7 @@
                 field: 'Target',//域值
                 title: '<span langtag="word-target"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true,//false表示不显示
                 formatter: function (value, row, index) {
                     return row.Target.TargetStr
@@ -189,20 +208,22 @@
                 field: 'Location',//域值
                 title: '<span langtag="word-location"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true//false表示不显示
             },
             {
-                field: '',//域值
+                field: 'IsConnect',//域值
                 title: '<span langtag="word-clientstatus"></span>',//内容
                 align: 'center',
                 halign: 'center',
+                sortable: true,
                 visible: true,//false表示不显示
                 formatter: function (value, row, index) {
                     hosturl = ((row.Scheme == 'http' ) ? 'http://' : 'https://') + row.Host + row.Location
                     if (row.Client.IsConnect) {
-                        return '<a href="' + hosturl + '" target="_blank"><span class="badge badge-primary" langtag="word-online"></span></a>'
+                        return '<a href="' + hosturl + '" target="_blank"><span class="nps-badge nps-badge-online" langtag="word-online"></span></a>'
                     } else {
-                        return '<span class="badge badge-badge" langtag="word-offline"></span>'
+                        return '<span class="nps-badge nps-badge-offline" langtag="word-offline"></span>'
                     }
                 }
             },

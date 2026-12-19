@@ -240,10 +240,8 @@ func InstallNpc() {
 func InstallNps() string {
 	path := common.GetInstallPath()
 	log.Println("install path:" + path)
-	if common.FileExists(path) {
-		MkidrDirAll(path, "web/static", "web/views")
-	} else {
-		MkidrDirAll(path, "conf", "web/static", "web/views")
+	if !common.FileExists(path) {
+		MkidrDirAll(path, "conf")
 		// not copy config if the config file is exist
 		if err := CopyDir(filepath.Join(common.GetAppPath(), "conf"), filepath.Join(path, "conf")); err != nil {
 			log.Fatalln(err)
@@ -252,7 +250,7 @@ func InstallNps() string {
 	}
 	binPath := copyStaticFile(common.GetAppPath(), "nps")
 	log.Println("install ok!")
-	log.Println("Static files and configuration files in the current directory will be useless")
+	log.Println("Web UI is embedded in the nps binary; no web/ directory is required")
 	log.Println("The new configuration file is located in", path, "you can edit them")
 	if !common.IsWindows() {
 		log.Println(`You can start with:

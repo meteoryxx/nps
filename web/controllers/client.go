@@ -45,12 +45,17 @@ func (s *ClientController) Add() {
 		s.SetInfo("add client")
 		s.display()
 	} else {
-		id := int(file.GetDb().JsonDb.GetClientId())
+		remark := s.getEscapeString("remark")
+		webUserName := s.getEscapeString("web_username")
+		webPassword := s.getEscapeString("web_password")
+		if msg := validateClientWebPair(webUserName, webPassword); msg != "" {
+			s.AjaxErr(msg)
+			return
+		}
 		t := &file.Client{
 			VerifyKey: s.getEscapeString("vkey"),
-			Id:        id,
 			Status:    true,
-			Remark:    s.getEscapeString("remark"),
+			Remark:    remark,
 			Cnf: &file.Config{
 				U:        s.getEscapeString("u"),
 				P:        s.getEscapeString("p"),
@@ -60,21 +65,24 @@ func (s *ClientController) Add() {
 			ConfigConnAllow: s.GetBoolNoErr("config_conn_allow"),
 			RateLimit:       s.GetIntNoErr("rate_limit"),
 			MaxConn:         s.GetIntNoErr("max_conn"),
-			WebUserName:     s.getEscapeString("web_username"),
-			WebPassword:     s.getEscapeString("web_password"),
+			WebUserName:     webUserName,
+			WebPassword:     webPassword,
 			MaxTunnelNum:    s.GetIntNoErr("max_tunnel"),
 			Flow: &file.Flow{
 				ExportFlow: 0,
 				InletFlow:  0,
 				FlowLimit:  int64(s.GetIntNoErr("flow_limit")),
 			},
-			BlackIpList: RemoveRepeatedElement(strings.Split(s.getEscapeString("blackiplist"), "\r\n")),
+			BlackIpList: ParseAccessList(s.GetString("blackiplist"), AccessTypeIP),
+			MacList:     ParseAccessList(s.GetString("maclist"), AccessTypeMac),
+			ExpireTime:  normalizeExpireTime(s.getEscapeString("expire_time")),
 			CreateTime:  time.Now().Format("2006-01-02 15:04:05"),
 		}
 		if err := file.GetDb().NewClient(t); err != nil {
 			s.AjaxErr(err.Error())
+			return
 		}
-		s.AjaxOkWithId("add success", id)
+		s.AjaxOkWithId("add success", t.Id)
 	}
 }
 func (s *ClientController) GetClient() {
@@ -92,6 +100,20 @@ func (s *ClientController) GetClient() {
 	}
 }
 
+// PingClient 客户端延迟检测（连接往返时延，毫秒）
+func (s *ClientController) PingClient() {
+	id := s.GetIntNoErr("id")
+	data := make(map[string]interface{})
+	if _, err := file.GetDb().GetClient(id); err != nil {
+		data["code"] = 0
+	} else {
+		data["code"] = 1
+		data["rtt"] = server.PingClient(id, s.Ctx.Request.RemoteAddr)
+	}
+	s.Data["json"] = data
+	s.ServeJSON()
+}
+
 // 修改客户端
 func (s *ClientController) Edit() {
 	id := s.GetIntNoErr("id")
@@ -101,7 +123,10 @@ func (s *ClientController) Edit() {
 			s.error()
 		} else {
 			s.Data["c"] = c
-			s.Data["BlackIpList"] = strings.Join(c.BlackIpList, "\r\n")
+			s.Data["BlackIpList"] = AccessListToRows(c.BlackIpList)
+			s.Data["MacList"] = AccessListToRows(c.MacList)
+			s.Data["BlackIpListJson"] = accessListJson(c.BlackIpList)
+			s.Data["MacListJson"] = accessListJson(c.MacList)
 		}
 		s.SetInfo("edit client")
 		s.display()
@@ -111,8 +136,19 @@ func (s *ClientController) Edit() {
 			s.AjaxErr("client ID not found")
 			return
 		} else {
-			if s.getEscapeString("web_username") != "" {
-				if s.getEscapeString("web_username") == beego.AppConfig.String("web_username") || !file.GetDb().VerifyUserName(s.getEscapeString("web_username"), c.Id) {
+			remark := s.getEscapeString("remark")
+			webUserName := s.getEscapeString("web_username")
+			webPassword := s.getEscapeString("web_password")
+			b, err := beego.AppConfig.Bool("allow_user_change_username")
+			canChangeUserName := s.GetSession("isAdmin").(bool) || (err == nil && b)
+			if canChangeUserName {
+				if msg := validateClientWebPair(webUserName, webPassword); msg != "" {
+					s.AjaxErr(msg)
+					return
+				}
+			}
+			if webUserName != "" {
+				if webUserName == beego.AppConfig.String("web_username") || !file.GetDb().VerifyUserName(webUserName, c.Id) {
 					s.AjaxErr("web login username duplicate, please reset")
 					return
 				}
@@ -128,16 +164,21 @@ func (s *ClientController) Edit() {
 				c.MaxConn = s.GetIntNoErr("max_conn")
 				c.MaxTunnelNum = s.GetIntNoErr("max_tunnel")
 			}
-			c.Remark = s.getEscapeString("remark")
+			if s.GetString("flow_inlet") != "" {
+				c.Flow.InletFlow = int64(s.GetIntNoErr("flow_inlet"))
+			}
+			if s.GetString("flow_export") != "" {
+				c.Flow.ExportFlow = int64(s.GetIntNoErr("flow_export"))
+			}
+			c.Remark = remark
 			c.Cnf.U = s.getEscapeString("u")
 			c.Cnf.P = s.getEscapeString("p")
 			c.Cnf.Compress = common.GetBoolByStr(s.getEscapeString("compress"))
 			c.Cnf.Crypt = s.GetBoolNoErr("crypt")
-			b, err := beego.AppConfig.Bool("allow_user_change_username")
-			if s.GetSession("isAdmin").(bool) || (err == nil && b) {
-				c.WebUserName = s.getEscapeString("web_username")
+			if canChangeUserName {
+				c.WebUserName = webUserName
 			}
-			c.WebPassword = s.getEscapeString("web_password")
+			c.WebPassword = webPassword
 			c.ConfigConnAllow = s.GetBoolNoErr("config_conn_allow")
 			if c.Rate != nil {
 				c.Rate.Stop()
@@ -150,7 +191,9 @@ func (s *ClientController) Edit() {
 				c.Rate.Start()
 			}
 
-			c.BlackIpList = RemoveRepeatedElement(strings.Split(s.getEscapeString("blackiplist"), "\r\n"))
+			c.BlackIpList = ParseAccessList(s.GetString("blackiplist"), AccessTypeIP)
+			c.MacList = ParseAccessList(s.GetString("maclist"), AccessTypeMac)
+			c.ExpireTime = normalizeExpireTime(s.getEscapeString("expire_time"))
 			file.GetDb().JsonDb.StoreClientsToJsonFile()
 		}
 		s.AjaxOk("save success")
@@ -174,17 +217,52 @@ func RemoveRepeatedElement(arr []string) (newArr []string) {
 	return
 }
 
+// expireTimeFormats 支持的到期时间输入格式
+var expireTimeFormats = []string{
+	"2006-01-02 15:04:05",
+	"2006-01-02 15:04",
+	"2006-01-02T15:04:05",
+	"2006-01-02T15:04",
+	"2006-01-02",
+}
+
+// ParseExpireTime 将多种格式的到期时间字符串解析为 time.Time
+// 留空或无法解析返回 ok=false
+func ParseExpireTime(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	for _, f := range expireTimeFormats {
+		if t, err := time.ParseInLocation(f, s, time.Local); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// normalizeExpireTime 将用户提交的到期时间统一为 "2006-01-02 15:04:05"
+// 无法解析则返回空串表示不限制
+func normalizeExpireTime(s string) string {
+	if t, ok := ParseExpireTime(s); ok {
+		return t.Format("2006-01-02 15:04:05")
+	}
+	return ""
+}
+
 // 更改状态
 func (s *ClientController) ChangeStatus() {
 	id := s.GetIntNoErr("id")
-	if client, err := file.GetDb().GetClient(id); err == nil {
-		client.Status = s.GetBoolNoErr("status")
-		if client.Status == false {
-			server.DelClientConnect(client.Id)
-		}
-		s.AjaxOk("modified success")
+	client, err := file.GetDb().GetClient(id)
+	if err != nil {
+		s.AjaxErr("modified fail")
+		return
 	}
-	s.AjaxErr("modified fail")
+	client.Status = s.GetBoolNoErr("status")
+	if client.Status == false {
+		server.DelClientConnect(client.Id)
+	}
+	s.AjaxOk("modified success")
 }
 
 // 删除客户端
@@ -192,6 +270,7 @@ func (s *ClientController) Del() {
 	id := s.GetIntNoErr("id")
 	if err := file.GetDb().DelClient(id); err != nil {
 		s.AjaxErr("delete error")
+		return
 	}
 	server.DelTunnelAndHostByClientId(id, false)
 	server.DelClientConnect(id)

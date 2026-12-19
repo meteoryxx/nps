@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,10 +30,20 @@ var (
 	RunList sync.Map //map[int]interface{}
 )
 
+// init 仅做不依赖配置文件的初始化。
+// 全局密码认证缓存的 TTL 依赖 nps.conf，必须由 InitGlobalIpAuthCache()
+// 在 beego.LoadAppConfig 之后调用，否则读不到 global_auth_ip_ttl_hours。
 func init() {
 	RunList = sync.Map{}
+}
 
-	// Initialize Global IP Authentication Cache from config
+// InitGlobalIpAuthCache 从 nps.conf 读取全局密码认证缓存 TTL 并初始化。
+//
+// 注意：此函数必须在 beego.LoadAppConfig 加载 nps.conf 之后调用。
+// 早期版本把它放在包级 init() 中，但 Go 的包初始化先于 main 执行，
+// 此时 beego 尚未加载配置文件，读不到 global_auth_ip_ttl_hours，
+// 导致该配置永远不生效（始终回落到默认 48 小时）。
+func InitGlobalIpAuthCache() {
 	// Read TTL from nps.conf, default to 48 hours if not set or invalid
 	authTTLDurationHours, err := beego.AppConfig.Int("global_auth_ip_ttl_hours")
 	if err != nil || authTTLDurationHours <= 0 {
@@ -72,7 +81,7 @@ func DealBridgeTask() {
 	for {
 		select {
 		case t := <-Bridge.OpenTask:
-			AddTask(t)
+			StartTask(t.Id)
 		case t := <-Bridge.CloseTask:
 			StopServer(t.Id)
 		case id := <-Bridge.CloseClient:
@@ -82,13 +91,11 @@ func DealBridgeTask() {
 					file.GetDb().DelClient(id)
 				}
 			}
-		case tunnel := <-Bridge.OpenTask:
-			StartTask(tunnel.Id)
 		case s := <-Bridge.SecretChan:
 			logs.Trace("New secret connection, addr", s.Conn.Conn.RemoteAddr())
 			if t := file.GetDb().GetTaskByMd5Password(s.Password); t != nil {
 				if t.Status {
-					go proxy.NewBaseServer(Bridge, t).DealClient(s.Conn, t.Client, t.Target.TargetStr, nil, common.CONN_TCP, nil, t.Flow, t.Target.LocalProxy, nil)
+					go proxy.NewBaseServer(Bridge, t).DealClient(s.Conn, t.Client, t.Target.TargetStr, nil, common.CONN_TCP, nil, t.Flow, t.Target.LocalProxy, nil, nil)
 				} else {
 					s.Conn.Close()
 					logs.Trace("This key %s cannot be processed,status is close", s.Password)
@@ -104,6 +111,12 @@ func DealBridgeTask() {
 // start a new server
 func StartNewServer(bridgePort int, cnf *file.Tunnel, bridgeType string, bridgeDisconnect int) {
 	Bridge = bridge.NewTunnel(bridgePort, bridgeType, common.GetBoolByStr(beego.AppConfig.String("ip_limit")), RunList, bridgeDisconnect)
+	// 启动流量持久化（只启动一次，避免每次 AddTask 创建泄漏的 goroutine）
+	if minute, err := beego.AppConfig.Int("flow_store_interval"); err == nil && minute > 0 {
+		go flowSession(time.Minute * time.Duration(minute))
+	}
+	// 启动后台 IO 速率采集，Dashboard 直接读缓存，无需 Sleep
+	tool.StartIORateCollector()
 	go func() {
 		if err := Bridge.StartTunnel(); err != nil {
 			logs.Error("start server bridge error", err)
@@ -117,6 +130,7 @@ func StartNewServer(bridgePort int, cnf *file.Tunnel, bridgeType string, bridgeD
 	}
 	go DealBridgeTask()
 	go dealClientFlow()
+	go dealClientExpire()
 	if svr := NewMode(Bridge, cnf); svr != nil {
 		if err := svr.Start(); err != nil {
 			logs.Error(err)
@@ -139,6 +153,50 @@ func dealClientFlow() {
 	}
 }
 
+// dealClientExpire 周期性扫描客户端到期时间，过期则自动暂停
+func dealClientExpire() {
+	// 启动时立即检查一次，避免重启后到期客户端最多 1 分钟内才被暂停
+	checkClientExpire()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			checkClientExpire()
+		}
+	}
+}
+
+// checkClientExpire 遍历所有客户端，若 ExpireTime 已过则将 Status 置为 false 并断开连接
+func checkClientExpire() {
+	now := time.Now()
+	changed := false
+	file.GetDb().JsonDb.Clients.Range(func(key, value interface{}) bool {
+		v, ok := value.(*file.Client)
+		if !ok || v == nil {
+			return true
+		}
+		if v.ExpireTime == "" || !v.Status {
+			return true
+		}
+		t, err := time.ParseInLocation("2006-01-02 15:04:05", v.ExpireTime, time.Local)
+		if err != nil {
+			return true
+		}
+		if now.Before(t) {
+			return true
+		}
+		v.Status = false
+		changed = true
+		logs.Info("client id %d (remark: %s) expired at %s, auto paused", v.Id, v.Remark, v.ExpireTime)
+		DelClientConnect(v.Id)
+		return true
+	})
+	if changed {
+		file.GetDb().JsonDb.StoreClientsToJsonFile()
+	}
+}
+
 // new a server by mode name
 func NewMode(Bridge *bridge.Bridge, c *file.Tunnel) proxy.Service {
 	var service proxy.Service
@@ -147,6 +205,8 @@ func NewMode(Bridge *bridge.Bridge, c *file.Tunnel) proxy.Service {
 		service = proxy.NewTunnelModeServer(proxy.ProcessTunnel, Bridge, c)
 	case "socks5":
 		service = proxy.NewSock5ModeServer(Bridge, c)
+	case "mixProxy":
+		service = proxy.NewMixModeServer(Bridge, c)
 	case "httpProxy":
 		service = proxy.NewTunnelModeServer(proxy.ProcessHttp, Bridge, c)
 	case "tcpTrans":
@@ -179,21 +239,17 @@ func StopServer(id int) error {
 	if v, ok := RunList.Load(id); ok {
 		if svr, ok := v.(proxy.Service); ok {
 			if err := svr.Close(); err != nil {
-				return err
+				logs.Error("stop server id %d error", id, err)
 			}
-			logs.Info("stop server id %d", id)
 		} else {
 			logs.Warn("stop server id %d error", id)
 		}
-		if t, err := file.GetDb().GetTask(id); err != nil {
-			return err
-		} else {
+		RunList.Delete(id)
+		if t, err := file.GetDb().GetTask(id); err == nil {
 			t.Status = false
 			logs.Info("close port %d,remark %s,client id %d,task id %d", t.Port, t.Remark, t.Client.Id, t.Id)
 			file.GetDb().UpdateTask(t)
 		}
-		//delete(RunList, id)
-		RunList.Delete(id)
 		return nil
 	}
 	return errors.New("task is not running")
@@ -207,12 +263,13 @@ func AddTask(t *file.Tunnel) error {
 		RunList.Store(t.Id, nil)
 		return nil
 	}
+	if err := ensureTaskPort(t); err != nil {
+		logs.Error("taskId %d task %s start error: %s", t.Id, t.Remark, err.Error())
+		return err
+	}
 	if b := tool.TestServerPort(t.Port, t.Mode); !b && t.Mode != "httpHostServer" {
 		logs.Error("taskId %d start error port %d open failed", t.Id, t.Port)
 		return errors.New("the port open error")
-	}
-	if minute, err := beego.AppConfig.Int("flow_store_interval"); err == nil && minute > 0 {
-		go flowSession(time.Minute * time.Duration(minute))
 	}
 	if svr := NewMode(Bridge, t); svr != nil {
 		logs.Info("tunnel task %s start mode：%s port %d", t.Remark, t.Mode, t.Port)
@@ -229,6 +286,25 @@ func AddTask(t *file.Tunnel) error {
 	} else {
 		return errors.New("the mode is not correct")
 	}
+	return nil
+}
+
+// ensureTaskPort 为未指定服务端端口的隧道自动分配一个可用端口（#144）。
+// secret/p2p 不监听独立端口，httpHostServer 使用 http_proxy_port，均无需分配。
+func ensureTaskPort(t *file.Tunnel) error {
+	if t.Port > 0 {
+		return nil
+	}
+	switch t.Mode {
+	case "secret", "p2p", "httpHostServer":
+		return nil
+	}
+	p := tool.GenerateServerPort(t.Mode)
+	if p <= 0 {
+		return errors.New("no available server port to assign")
+	}
+	logs.Info("task %s has no server port, auto assigned %d", t.Remark, p)
+	t.Port = p
 	return nil
 }
 
@@ -257,83 +333,59 @@ func DelTask(id int) error {
 
 // get task list by page num
 func GetTunnel(start, length int, typeVal string, clientId int, search string, sortField string, order string) ([]*file.Tunnel, int) {
-	all_list := make([]*file.Tunnel, 0) //store all Tunnel
-	list := make([]*file.Tunnel, 0)
-	var cnt int
-	keys := file.GetMapKeys(file.GetDb().JsonDb.Tasks, false, "", "")
+	all_list := make([]*file.Tunnel, 0)
 
-	//get all Tunnel and sort
-	for _, key := range keys {
-		if value, ok := file.GetDb().JsonDb.Tasks.Load(key); ok {
-			v := value.(*file.Tunnel)
-			if (typeVal != "" && v.Mode != typeVal || (clientId != 0 && v.Client.Id != clientId)) || (typeVal == "" && clientId != v.Client.Id) {
-				continue
+	// collect + fill runtime fields before sort/paginate
+	file.GetDb().JsonDb.Tasks.Range(func(key, value interface{}) bool {
+		v := value.(*file.Tunnel)
+		if (typeVal != "" && v.Mode != typeVal || (clientId != 0 && v.Client.Id != clientId)) || (typeVal == "" && clientId != v.Client.Id) {
+			return true
+		}
+		if search != "" {
+			targetStr := ""
+			if v.Target != nil {
+				targetStr = v.Target.TargetStr
 			}
-			all_list = append(all_list, v)
-		}
-	}
-	//sort by Id, Remark, TargetStr, Port, asc or desc
-	if sortField == "Id" {
-		if order == "asc" {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Id < all_list[j].Id })
-		} else {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Id > all_list[j].Id })
-		}
-	} else if sortField == "ClientId" {
-		if order == "asc" {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Client.Id < all_list[j].Client.Id })
-		} else {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Client.Id > all_list[j].Client.Id })
-		}
-	} else if sortField == "Remark" {
-		if order == "asc" {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Remark < all_list[j].Remark })
-		} else {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Remark > all_list[j].Remark })
-		}
-	} else if sortField == "Client.VerifyKey" {
-		if order == "asc" {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Client.VerifyKey < all_list[j].Client.VerifyKey })
-		} else {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Client.VerifyKey > all_list[j].Client.VerifyKey })
-		}
-	} else if sortField == "Target" {
-		if order == "asc" {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Target.TargetStr < all_list[j].Target.TargetStr })
-		} else {
-			sort.SliceStable(all_list, func(i, j int) bool { return all_list[i].Target.TargetStr > all_list[j].Target.TargetStr })
-		}
-	}
-
-	//search
-	for _, key := range all_list {
-		if value, ok := file.GetDb().JsonDb.Tasks.Load(key.Id); ok {
-			v := value.(*file.Tunnel)
-			if (typeVal != "" && v.Mode != typeVal || (clientId != 0 && v.Client.Id != clientId)) || (typeVal == "" && clientId != v.Client.Id) {
-				continue
+			if !(v.Id == common.GetIntNoErrByStr(search) || v.Port == common.GetIntNoErrByStr(search) || strings.Contains(v.Password, search) || strings.Contains(v.Remark, search) || strings.Contains(targetStr, search)) {
+				return true
 			}
-			if search != "" && !(v.Id == common.GetIntNoErrByStr(search) || v.Port == common.GetIntNoErrByStr(search) || strings.Contains(v.Password, search) || strings.Contains(v.Remark, search) || strings.Contains(v.Target.TargetStr, search)) {
-				continue
-			}
-			cnt++
+		}
+		if v.Client != nil {
 			if _, ok := Bridge.Client.Load(v.Client.Id); ok {
 				v.Client.IsConnect = true
 			} else {
 				v.Client.IsConnect = false
 			}
-			if start--; start < 0 {
-				if length--; length >= 0 {
-					if _, ok := RunList.Load(v.Id); ok {
-						v.RunStatus = true
-					} else {
-						v.RunStatus = false
-					}
-					list = append(list, v)
-				}
-			}
 		}
+		if _, ok := RunList.Load(v.Id); ok {
+			v.RunStatus = true
+		} else {
+			v.RunStatus = false
+		}
+		all_list = append(all_list, v)
+		return true
+	})
+	file.SortTunnels(all_list, sortField, order)
+
+	cnt := len(all_list)
+	if start < 0 {
+		start = 0
 	}
-	return list, cnt
+	if length <= 0 || start >= cnt {
+		return []*file.Tunnel{}, cnt
+	}
+	end := start + length
+	if end > cnt {
+		end = cnt
+	}
+	return all_list[start:end], cnt
+}
+
+// GetHostList returns hosts with client online status filled before sort/pagination.
+func GetHostList(start, length int, clientId int, search, sortField, order string) ([]*file.Host, int) {
+	// ensure Client.IsConnect is current for sort and display
+	dealClientData()
+	return file.GetDb().GetHost(start, length, clientId, search, sortField, order)
 }
 
 // get client list
@@ -380,34 +432,17 @@ func GetClientList(start, length int, search, sort, order string, clientId int) 
 	return
 }
 
-// 创建本机客户端
+// 创建本机客户端（列表展示用，复用 file.NewLocalhostClient 统一字段）
 func createLocalhostClient() *file.Client {
-	localClient := &file.Client{
-		Id:             common.LOCALHOST_CLIENT_ID,
-		Remark:         "本机 (NPS服务器)",
-		VerifyKey:      "localhost",
-		Status:         true,
-		IsConnect:      true,
-		NoStore:        true,
-		NoDisplay:      false,
-		Flow:           &file.Flow{},
-		Cnf:            &file.Config{},
-		Version:        "localhost",
-		CreateTime:     "本机服务器",
-		LastOnlineTime: time.Now().Format("2006-01-02 15:04:05"),
-		Addr:           "127.0.0.1",
-		WebUserName:    "",
-		WebPassword:    "",
-		MaxConn:        0,
-		NowConn:        0,
-		RateLimit:      0,
-		BlackIpList:    []string{},
-	}
+	localClient := file.NewLocalhostClient()
+	localClient.Version = "localhost"
+	localClient.CreateTime = "本机服务器"
+	localClient.LastOnlineTime = time.Now().Format("2006-01-02 15:04:05")
+	localClient.Addr = "127.0.0.1"
+	localClient.BlackIpList = file.AccessList{}
 
-	// 初始化Rate字段以避免前端报错
-	localClient.Rate = &rate.Rate{
-		NowRate: 0,
-	}
+	// Rate 仅用于前端列表渲染，不参与实际连接限速
+	localClient.Rate = &rate.Rate{NowRate: 0}
 
 	// 统计本机客户端的隧道和流量
 	calculateLocalhostStats(localClient)
@@ -580,6 +615,9 @@ func GetDashboardData() map[string]interface{} {
 			tcp += 1
 		case "socks5":
 			socks5 += 1
+		case "mixProxy":
+			socks5 += 1
+			http += 1
 		case "httpProxy":
 			http += 1
 		case "udp":
@@ -625,25 +663,26 @@ func GetDashboardData() map[string]interface{} {
 	data["swap_mem"] = math.Round(swap.UsedPercent)
 	vir, _ := mem.VirtualMemory()
 	data["virtual_mem"] = math.Round(vir.UsedPercent)
-	conn, _ := net.ProtoCounters(nil)
-	io1, _ := net.IOCounters(false)
-	time.Sleep(time.Millisecond * 500)
-	io2, _ := net.IOCounters(false)
-	if len(io2) > 0 && len(io1) > 0 {
-		data["io_send"] = (io2[0].BytesSent - io1[0].BytesSent) * 2
-		data["io_recv"] = (io2[0].BytesRecv - io1[0].BytesRecv) * 2
+	// IO 速率从后台缓存读取，无需 Sleep 500ms
+	if cached, ok := tool.IORateCache.Load().(map[string]uint64); ok {
+		data["io_send"] = cached["io_send"]
+		data["io_recv"] = cached["io_recv"]
 	}
+	conn, _ := net.ProtoCounters(nil)
 	for _, v := range conn {
 		data[v.Protocol] = v.Stats["CurrEstab"]
 	}
 	//chart
 	var fg int
-	if len(tool.ServerStatus) >= 10 {
-		fg = len(tool.ServerStatus) / 10
+	tool.ServerStatusMu.RLock()
+	statusLen := len(tool.ServerStatus)
+	if statusLen >= 10 {
+		fg = statusLen / 10
 		for i := 0; i <= 9; i++ {
 			data["sys"+strconv.Itoa(i+1)] = tool.ServerStatus[i*fg]
 		}
 	}
+	tool.ServerStatusMu.RUnlock()
 	return data
 }
 

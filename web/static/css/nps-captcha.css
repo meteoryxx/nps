@@ -1,0 +1,29 @@
+/* 登录页图形验证码样式（beego captcha 默认结构）
+   .captcha > img.captcha-img 为验证码图片，点击可刷新 */
+.loginColumns #captcha-group {
+    position: relative;
+}
+
+.loginColumns #captcha-group .captcha {
+    display: block;
+    width: 240px;
+    height: 80px;
+    margin-bottom: 8px;
+    border: 1px solid #e7eaec;
+    border-radius: 4px;
+    overflow: hidden;
+    background: #fff;
+    line-height: 0;
+}
+
+.loginColumns #captcha-group .captcha img.captcha-img {
+    display: block;
+    width: 240px;
+    height: 80px;
+    cursor: pointer;
+    object-fit: fill;
+}
+
+.loginColumns #captcha-group input[name="captcha"] {
+    letter-spacing: 2px;
+}

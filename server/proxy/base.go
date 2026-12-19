@@ -218,12 +218,21 @@ func (s *BaseServer) writeConnFail(c net.Conn) {
 	c.Write(s.errorContent)
 }
 
-// auth check
+// auth check for reverse-proxy hosts (401 + WWW-Authenticate).
 func (s *BaseServer) auth(r *http.Request, c *conn.Conn, u, p string) error {
+	return s.doAuth(r, c, u, p, common.UnauthorizedBytes, "401 Unauthorized")
+}
+
+// proxyAuth check for HTTP forward proxy (407 + Proxy-Authenticate).
+func (s *BaseServer) proxyAuth(r *http.Request, c *conn.Conn, u, p string) error {
+	return s.doAuth(r, c, u, p, common.ProxyAuthRequiredBytes, "407 Proxy Authentication Required")
+}
+
+func (s *BaseServer) doAuth(r *http.Request, c *conn.Conn, u, p, failBytes, errMsg string) error {
 	if u != "" && p != "" && !common.CheckAuth(r, u, p) {
-		c.Write([]byte(common.UnauthorizedBytes))
+		c.Write([]byte(failBytes))
 		c.Close()
-		return errors.New("401 Unauthorized")
+		return errors.New(errMsg)
 	}
 	return nil
 }
@@ -250,7 +259,7 @@ func in(target string, str_array []string) bool {
 
 // create a new connection and start bytes copying
 func (s *BaseServer) DealClient(c *conn.Conn, client *file.Client, addr string,
-	rb []byte, tp string, f func(), flow *file.Flow, localProxy bool, task *file.Tunnel) error {
+	rb []byte, tp string, f func(), flow *file.Flow, localProxy bool, task *file.Tunnel, host *file.Host) error {
 
 	// 优先检查访问地址是否在全局白名单内，如果在白名单内则跳过所有验证
 	if IsGlobalWhiteIp(c.RemoteAddr().String()) {
@@ -264,7 +273,7 @@ func (s *BaseServer) DealClient(c *conn.Conn, client *file.Client, addr string,
 			if f != nil {
 				f()
 			}
-			conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flow, true, rb, task)
+			conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flow, true, rb, task, host)
 		}
 		return nil
 	}
@@ -276,7 +285,7 @@ func (s *BaseServer) DealClient(c *conn.Conn, client *file.Client, addr string,
 	}
 
 	// 判断访问地址是否在黑名单内
-	if common.IsBlackIp(c.RemoteAddr().String(), client.VerifyKey, client.BlackIpList) {
+	if common.IsBlackIp(c.RemoteAddr().String(), client.VerifyKey, client.BlackIpList.Values()) {
 		c.Close()
 		return nil
 	}
@@ -290,7 +299,7 @@ func (s *BaseServer) DealClient(c *conn.Conn, client *file.Client, addr string,
 		if f != nil {
 			f()
 		}
-		conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flow, true, rb, task)
+		conn.CopyWaitGroup(target, c.Conn, link.Crypt, link.Compress, client.Rate, flow, true, rb, task, host)
 	}
 	return nil
 }
@@ -301,7 +310,7 @@ func IsGlobalBlackIp(ipPort string) bool {
 	global := file.GetDb().GetGlobal()
 	if global != nil {
 		ip := common.GetIpByAddr(ipPort)
-		if in(ip, global.BlackIpList) {
+		if in(ip, global.BlackIpList.Values()) {
 			logs.Error("IP地址[" + ip + "]在全局黑名单列表内")
 			return true
 		}
@@ -316,7 +325,7 @@ func IsGlobalWhiteIp(ipPort string) bool {
 	global := file.GetDb().GetGlobal()
 	if global != nil {
 		ip := common.GetIpByAddr(ipPort)
-		if in(ip, global.WhiteIpList) {
+		if in(ip, global.WhiteIpList.Values()) {
 			logs.Info("IP地址[" + ip + "]在全局白名单列表内，跳过验证")
 			return true
 		}

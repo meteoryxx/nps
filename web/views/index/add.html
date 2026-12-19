@@ -1,154 +1,224 @@
-<div class="row tile">
-    <div class="col-md-12 col-md-auto">
-        <div class="ibox float-e-margins">
-            <h3 class="ibox-title" langtag="page-add"></h3>
-            <div class="ibox-content">
-                <form class="form-horizontal">
+<div class="wrapper wrapper-content nps-form-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <a class="nps-back" href="{{.web_base_url}}/index/{{.type}}"><i class="fa fa-arrow-left"></i> <span langtag="word-backtolist"></span></a>
+            <h2 langtag="page-add"></h2>
+            <p langtag="info-tunnelpagedesc"></p>
+        </div>
+    </div>
+    <form class="form-horizontal nps-form" onsubmit="return false">
+        <!-- 基本配置 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico"><i class="fa fa-retweet"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-tunnelbase"></h4>
+                    <p langtag="info-tunnelbase"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
                     <div class="form-group">
                         <label class="control-label font-bold" langtag="word-scheme"></label>
                         <div class="col-sm-10">
-                            <span class="help-block m-b-none font-bold" langtag="word-usecase"></span>:
-                            <span id="usecase">
-                                <span id="casetcp" langtag="info-casetcp"></span>
-                                <span id="caseudp" langtag="info-caseudp"></span>
-                                <span id="casehttpProxy" langtag="info-casehttpproxy"></span>
-                                <span id="casesocks5" langtag="info-casesocks5"></span>
-                                <span id="casesecret" langtag="info-casesecret"></span>
-                                <span id="casep2p" langtag="info-casep2p"></span>
-                                <span id="casefile" langtag="info-casefile"></span>
-                            </span>
                             <select class="form-control" name="type" id="type">
                                 <option value="tcp" langtag="scheme-tcp"></option>
                                 <option value="udp" langtag="scheme-udp"></option>
                                 <option value="httpProxy" langtag="scheme-httpProxy"></option>
                                 <option value="socks5" langtag="scheme-socks5"></option>
+                                <option value="mixProxy" langtag="scheme-mixproxy"></option>
                                 <option value="secret" langtag="scheme-secret"></option>
                                 <option value="p2p" langtag="scheme-p2p"></option>
                                 {{/*<option value="file" langtag="scheme-file"></option>*/}}
                             </select>
                         </div>
                     </div>
-
                     <div class="form-group" id="client_id">
                         <label class="control-label font-bold" langtag="word-clientid"></label>
                         <div class="col-sm-10">
-                            <select class="form-control"  name="client_id" placeholder="" langtag="word-belongclient"></select>
-
-<!--                            <input value="{{.client_id}}" class="form-control" type="text" name="client_id"-->
-<!--                                   placeholder="" langtag="word-clientid">-->
+                            <select class="form-control" name="client_id" placeholder="" langtag="word-belongclient" data-required="true"></select>
                         </div>
                     </div>
-
-                    <div class="form-group">
+                    <div class="nps-callout nps-span-2">
+                        <i class="fa fa-lightbulb"></i>
+                        <div><span class="font-bold" langtag="word-usecase"></span>: 
+                            <span id="usecase">
+                                <span id="casetcp" langtag="info-casetcp"></span>
+                                <span id="caseudp" langtag="info-caseudp"></span>
+                                <span id="casehttpProxy" langtag="info-casehttpproxy"></span>
+                                <span id="casesocks5" langtag="info-casesocks5"></span>
+                                <span id="casemixProxy" langtag="info-casemixproxy"></span>
+                                <span id="casesecret" langtag="info-casesecret"></span>
+                                <span id="casep2p" langtag="info-casep2p"></span>
+                                <span id="casefile" langtag="info-casefile"></span>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="form-group nps-span-2">
                         <label class="control-label font-bold" langtag="word-remark"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="remark" placeholder=""
-                                   langtag="info-unrestricted">
+                            <input class="form-control" type="text" name="remark" placeholder="" langtag="info-remarkplaceholder">
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label class="col-sm-2 control-label" langtag="word-bypassglobalpassword">免全局验证</label>
-                        <div class="col-sm-9">
+                    <div class="form-group nps-span-2">
+                        <label class="control-label font-bold" langtag="word-bypassglobalpassword"></label>
+                        <label class="nps-switch">
                             <input type="checkbox" name="bypass_global_password" value="true">
-                            <span class="help-block m-b-none" langtag="info-bypassglobalpassword">勾选后，通过此隧道访问时将跳过全局密码验证。</span>
+                            <span class="nps-switch-ui"></span>
+                            <span class="nps-switch-text" langtag="info-bypassglobalpassword"></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 监听与访问限制 -->
+        <section class="nps-card nps-form-section">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-blue"><i class="fa fa-plug"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-listen"></h4>
+                    <p langtag="info-listen"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
+                    {{if eq true .allow_multi_ip}}
+                    <div class="form-group" id="server_ip">
+                        <label class="control-label font-bold" langtag="word-serverip"></label>
+                        <div class="col-sm-10">
+                            <input class="form-control" type="text" value="0.0.0.0" name="server_ip" placeholder="" langtag="info-suchasip">
                         </div>
                     </div>
-                    {{if eq true .allow_multi_ip}}
-                        <div class="form-group" id="server_ip">
-                            <label class="control-label font-bold" langtag="word-serverip"></label>
-                            <div class="col-sm-10">
-                                <input class="form-control" type="text" value="0.0.0.0" name="server_ip" placeholder=""
-                                       langtag="info-suchasip">
-                            </div>
-                        </div>
                     {{end}}
                     <div class="form-group" id="port">
                         <label class="control-label font-bold" langtag="word-serverport"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="port" placeholder=""
-                                   langtag="info-suchasport">
+                            <input class="form-control" type="text" name="port" placeholder="" langtag="info-suchasport" autocomplete="off">
+                            <div class="nps-port-meta">
+                                <span class="nps-port-status" id="portStatus"></span>
+                                <button type="button" class="nps-port-suggest" id="portSuggestBtn"><i class="fa fa-refresh"></i> <span langtag="word-portautofill"></span></button>
+                            </div>
+                            <span class="help-block m-b-none"><span langtag="info-portrange"></span><b id="portRangeVal">1-65535</b></span>
                         </div>
                     </div>
-
                     {{if eq true .allow_local_proxy}}
-                        <div class="form-group" id="local_proxy">
-                            <label class="control-label font-bold" langtag="word-proxytolocal"></label>
-                            <div class="col-sm-10">
-                                <select class="form-control" name="local_proxy">
-                                    <option value="0" langtag="word-no"></option>
-                                    <option value="1" langtag="word-yes"></option>
-                                </select>
-                            </div>
+                    <div class="form-group" id="local_proxy">
+                        <label class="control-label font-bold" langtag="word-proxytolocal"></label>
+                        <div class="col-sm-10">
+                            <select class="form-control" name="local_proxy">
+                                <option value="0" langtag="word-no"></option>
+                                <option value="1" langtag="word-yes"></option>
+                            </select>
                         </div>
+                    </div>
                     {{end}}
+                    <div class="form-group" id="dest_acl_mode">
+                        <label class="control-label font-bold" langtag="word-destaclmode"></label>
+                        <div class="col-sm-10">
+                            <select class="form-control" name="dest_acl_mode">
+                                <option value="0" langtag="acl-off"></option>
+                                <option value="1" langtag="acl-white"></option>
+                                <option value="2" langtag="acl-black"></option>
+                            </select>
+                            <span class="help-block m-b-none" langtag="info-destaclmode"></span>
+                        </div>
+                    </div>
+                    <div class="form-group nps-span-2" id="dest_acl">
+                        <label class="control-label font-bold" langtag="word-destacl"></label>
+                        <div class="col-sm-10">
+                            <textarea class="form-control" name="dest_acl" rows="5" langtag="info-destaclplaceholder"></textarea>
+                            <span class="help-block m-b-none" langtag="info-destacl"></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
 
-                    <div class="form-group" id="target">
+        <!-- 转发参数 -->
+        <section class="nps-card nps-form-section">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-violet"><i class="fa fa-share-square"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-forward"></h4>
+                    <p langtag="info-forward"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
+                    <div class="form-group nps-span-2" id="target">
                         <label class="control-label font-bold" langtag="word-target"></label>
                         <div class="col-sm-10">
-                            <textarea class="form-control" name="target" rows="4" placeholder=""
-                                      langtag="info-suchasiplist"></textarea>
+                            <textarea class="form-control" name="target" rows="4" placeholder="" langtag="info-suchasiplist" data-required="true"></textarea>
                             <span class="help-block m-b-none" langtag="info-targettunnel"></span>
                         </div>
                     </div>
-
                     <div class="form-group" id="local_path">
                         <label class="control-label font-bold" langtag="word-localpath"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="local_path" placeholder=""
-                                   langtag="info-suchaslocalpath">
+                            <input class="form-control" type="text" name="local_path" placeholder="" langtag="info-suchaslocalpath" data-required="true">
                         </div>
                     </div>
-
                     <div class="form-group" id="strip_pre">
                         <label class="control-label font-bold" langtag="word-stripprefix"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="strip_pre" placeholder=""
-                                   langtag="info-suchasstripprefix">
+                            <input class="form-control" type="text" name="strip_pre" placeholder="" langtag="info-suchasstripprefix">
                         </div>
                     </div>
-
                     <div class="form-group" id="password">
                         <label class="control-label font-bold" langtag="word-identificationkey"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" type="text" name="password" placeholder=""
-                                   langtag="word-identificationkey">
+                            <input class="form-control" type="text" name="password" placeholder="" langtag="word-identificationkey" data-required="true">
                             <span class="help-block m-b-none" langtag="info-identificationkey"></span>
                         </div>
                     </div>
-                    <div class="hr-line-dashed"></div>
-                    <div class="form-group">
-                        <div class="col-sm-4 col-sm-offset-2">
-                            <button class="btn btn-success" type="button"
-                                    onclick="submitform('add', '{{.web_base_url}}/index/add', $('form').serializeArray())">
-                                <i class="fa fa-fw fa-lg fa-check-circle"></i> <span langtag="word-add"></span>
-                            </button>
-                        </div>
-                    </div>
-
-                </form>
+                </div>
             </div>
+        </section>
+
+        <div class="nps-save-bar">
+            <span class="nps-dirty" data-nps-dirty-hint><i class="fa fa-circle"></i><span langtag="info-unsavedchanges"></span></span>
+            <a class="btn btn-white" href="{{.web_base_url}}/index/{{.type}}"><span langtag="word-cancel"></span></a>
+            <button class="btn btn-success" type="button" onclick="submitform('add', '{{.web_base_url}}/index/add', $('form').serializeArray())">
+                <i class="fa fa-check"></i><span langtag="word-add"></span>
+            </button>
         </div>
-    </div>
+    </form>
 </div>
 <script>
     var arr = []
     arr["all"] = ["port", "target", "password", "local_path", "strip_pre", "local_proxy", "client_id", "server_ip"]
-    arr["tcp"] = ["port", "target", "local_proxy", "client_id", "server_ip"]
-    arr["udp"] = ["port", "target", "local_proxy", "client_id", "server_ip"]
-    arr["socks5"] = ["port", "client_id", "server_ip"]
-    arr["httpProxy"] = ["port", "client_id", "server_ip"]
+    arr["tcp"] = ["port", "target", "local_proxy", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
+    arr["udp"] = ["port", "target", "local_proxy", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
+    arr["socks5"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
+    arr["mixProxy"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
+    arr["httpProxy"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
     arr["secret"] = ["target", "password", "client_id", "server_ip"]
     arr["p2p"] = ["target", "password", "client_id", "server_ip"]
     arr["file"] = ["port", "local_path", "strip_pre", "client_id", "server_ip"]
+
+    // 某分组卡片内没有可见字段时整卡隐藏，避免出现空卡片
+    function syncFormSections() {
+        $(".nps-form-section").each(function () {
+            var $card = $(this);
+            var $fields = $card.find(".form-group[id]");
+            if ($fields.length && $fields.filter(":visible").length === 0) {
+                $card.hide();
+            } else {
+                $card.show();
+            }
+        });
+    }
 
     function resetForm() {
         $(".form-group[id]").css("display", "none");
         $("#usecase span").css("display", "none");
         o = $("#type").val();
-        $('#case' + o).css("display", "inline")
+        $("#case" + o).css("display", "inline")
         for (var i = 0; i < arr[o].length; i++) {
             $("#" + arr[o][i]).css("display", "block")
         }
+        syncFormSections();
     }
 
     $(function () {
@@ -184,4 +254,116 @@
             }
         });
     }
+</script>
+<script>
+    // 端口实时校验与自动分配空闲端口
+    (function () {
+        var $port = $('input[name="port"]');
+        if (!$port.length) { return; }
+        var timer = null;
+        var seq = 0;
+        var touched = false;
+        var lastAuto = '';
+        var curState = '';
+        var curCode = '';
+
+        function T(key, fallback) {
+            try {
+                var s = languages['content'][key];
+                if (typeof s === 'string') { return s; }
+                if (s) { return s[languages['current']] || s[languages['default']] || fallback; }
+            } catch (e) { }
+            return fallback;
+        }
+
+        function renderStatus(state, code) {
+            var $st = $('#portStatus');
+            $st.removeClass('is-ok is-bad is-checking');
+            if (state === 'checking') {
+                $st.addClass('is-checking').html('<i class="fa fa-spinner fa-spin"></i> ' + T('portchecking', '正在检测端口…'));
+                return;
+            }
+            if (state === 'ok') {
+                $st.addClass('is-ok').html('<i class="fa fa-check-circle"></i> ' + T('portok', '端口可用'));
+                return;
+            }
+            if (state === 'bad') {
+                var key = 'portinvalid', fb = '端口需在 1-65535 之间';
+                if (code === 'occupied') { key = 'portoccupied'; fb = '端口已被占用或无法监听'; }
+                else if (code === 'range') { key = 'portrange'; fb = '端口不在允许的范围内'; }
+                $st.addClass('is-bad').html('<i class="fa fa-times-circle"></i> ' + T(key, fb));
+                return;
+            }
+            $st.empty();
+        }
+        function applyResult(res) {
+            if (res && res.range) { $('#portRangeVal').text(res.range); }
+            if (res && res.available) {
+                curState = 'ok'; curCode = 'ok';
+            } else {
+                curState = 'bad'; curCode = (res && res.code) || 'invalid';
+            }
+            renderStatus(curState, curCode);
+        }
+
+        function check(suggest) {
+            var mode = $('#type').val() || 'tcp';
+            var req = { type: mode };
+            if (suggest) { req.suggest = 1; } else { req.port = $.trim($port.val()); }
+            var mySeq = ++seq;
+            curState = 'checking';
+            renderStatus('checking');
+            $.ajax({
+                type: 'GET',
+                url: '{{.web_base_url}}/index/portcheck',
+                data: req,
+                dataType: 'json',
+                success: function (res) {
+                    if (mySeq !== seq) { return; }
+                    if (res && res.range) { $('#portRangeVal').text(res.range); }
+                    if (suggest && res && res.port) {
+                        $port.val(res.port);
+                        lastAuto = String(res.port);
+                        touched = false;
+                    }
+                    applyResult(res);
+                },
+                error: function () {
+                    if (mySeq === seq) { curState = ''; renderStatus(''); }
+                }
+            });
+        }
+
+        $port.on('input', function () {
+            touched = true;
+            clearTimeout(timer);
+            timer = setTimeout(function () { check(false); }, 350);
+        });
+        $port.on('blur', function () {
+            if ($.trim($port.val()) === '') { check(true); }
+        });
+        $('#portSuggestBtn').on('click', function () { check(true); });
+
+        // 切换隧道类型：重新检测（未手动改过端口时自动分配新空闲端口）
+        $('#type').on('change', function () {
+            var mode = $('#type').val();
+            if ($.inArray('port', arr[mode] || []) === -1) { seq++; curState = ''; renderStatus(''); return; }
+            if (!touched || $.trim($port.val()) === '' || $.trim($port.val()) === lastAuto) {
+                check(true);
+            } else {
+                check(false);
+            }
+        });
+
+        // 语言切换后刷新状态文字
+        $('body').on('setLangDone', function () {
+            if (curState) { renderStatus(curState, curCode); }
+        });
+
+        // 初次进入：需要端口的类型自动填一个空闲端口并检测可用性
+        var initMode = $('#type').val() || 'tcp';
+        if ($.inArray('port', arr[initMode] || []) > -1) {
+            if ($.trim($port.val()) === '') { check(true); } else { check(false); }
+        }
+    })();
 </script>

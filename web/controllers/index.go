@@ -1,6 +1,9 @@
 package controllers
 
 import (
+	"strconv"
+	"time"
+
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/file"
 	"ehang.io/nps/server"
@@ -17,19 +20,8 @@ type IndexController struct {
 // getClientOrCreateLocalhost 获取客户端或创建本机客户端
 func (s *IndexController) getClientOrCreateLocalhost(clientId int) (*file.Client, error) {
 	if clientId == common.LOCALHOST_CLIENT_ID {
-		// 创建虚拟的本机客户端
-		localClient := &file.Client{
-			Id:        common.LOCALHOST_CLIENT_ID,
-			Remark:    "本机 (NPS服务器)",
-			VerifyKey: "localhost",
-			Status:    true,
-			IsConnect: true,
-			NoStore:   true,  // 不存储到文件
-			NoDisplay: false, // 不在客户端列表中显示
-			Flow:      &file.Flow{},
-			Cnf:       &file.Config{},
-		}
-		return localClient, nil
+		// 创建虚拟的本机客户端（所有字段统一由 file.NewLocalhostClient 构造）
+		return file.NewLocalhostClient(), nil
 	}
 	return file.GetDb().GetClient(clientId)
 }
@@ -114,7 +106,27 @@ func (s *IndexController) GetTunnel() {
 	taskType := s.getEscapeString("type")
 	clientId := s.GetIntNoErr("client_id")
 	list, cnt := server.GetTunnel(start, length, taskType, clientId, s.getEscapeString("search"), s.getEscapeString("sort"), s.getEscapeString("order"))
-	s.AjaxTable(list, cnt, cnt, nil)
+	// 注入近 7 天流量合计（隧道列表直接展示，避免逐行请求图表接口）
+	flowTotals := file.GetFlowStatManager().TotalsByTask(time.Now().UTC().AddDate(0, 0, -7))
+	flowMap := make(map[string][2]int64, len(flowTotals))
+	for id, v := range flowTotals {
+		flowMap[strconv.Itoa(id)] = v
+	}
+	s.AjaxTable(list, cnt, cnt, map[string]interface{}{
+		"flow_totals": flowMap,
+	})
+}
+
+// aclModeFromString 将表单提交的 ACL 模式转换为整数
+func (s *IndexController) aclModeFromString(v string) int {
+	switch v {
+	case "1", "white":
+		return file.AclWhite
+	case "2", "black":
+		return file.AclBlack
+	default:
+		return file.AclOff
+	}
 }
 
 func (s *IndexController) Add() {
@@ -125,7 +137,6 @@ func (s *IndexController) Add() {
 		s.display()
 	} else {
 		clientId := s.GetIntNoErr("client_id")
-		id := int(file.GetDb().JsonDb.GetTaskId())
 
 		// 判断是否为本机客户端，如果是则自动设置LocalProxy为true
 		localProxy := s.GetBoolNoErr("local_proxy")
@@ -138,7 +149,6 @@ func (s *IndexController) Add() {
 			ServerIp:             s.getEscapeString("server_ip"),
 			Mode:                 s.getEscapeString("type"),
 			Target:               &file.Target{TargetStr: s.getEscapeString("target"), LocalProxy: localProxy},
-			Id:                   id,
 			Status:               true,
 			Remark:               s.getEscapeString("remark"),
 			Password:             s.getEscapeString("password"),
@@ -146,6 +156,17 @@ func (s *IndexController) Add() {
 			StripPre:             s.getEscapeString("strip_pre"),
 			Flow:                 &file.Flow{},
 			BypassGlobalPassword: s.GetBoolNoErr("bypass_global_password"),
+			DestAclMode:          s.aclModeFromString(s.getEscapeString("dest_acl_mode")),
+			DestAcl:              s.getEscapeString("dest_acl"),
+		}
+
+		if msg := validateTunnelInput(t.Mode, t.Target.TargetStr, t.Password, t.LocalPath); msg != "" {
+			s.AjaxErr(msg)
+			return
+		}
+		if clientId == 0 {
+			s.AjaxErr("client is required")
+			return
 		}
 
 		if t.Port <= 0 {
@@ -154,23 +175,80 @@ func (s *IndexController) Add() {
 
 		if !tool.TestServerPort(t.Port, t.Mode) {
 			s.AjaxErr("The port cannot be opened because it may has been occupied or is no longer allowed.")
+			return
 		}
 		var err error
 		if t.Client, err = s.getClientOrCreateLocalhost(clientId); err != nil {
 			s.AjaxErr(err.Error())
+			return
 		}
 		if t.Client.MaxTunnelNum != 0 && t.Client.GetTunnelNum() >= t.Client.MaxTunnelNum {
 			s.AjaxErr("The number of tunnels exceeds the limit")
+			return
 		}
 		if err := file.GetDb().NewTask(t); err != nil {
 			s.AjaxErr(err.Error())
+			return
 		}
 		if err := server.AddTask(t); err != nil {
 			s.AjaxErr(err.Error())
-		} else {
-			s.AjaxOkWithId("add success", id)
+			return
+		}
+		s.AjaxOkWithId("add success", t.Id)
+	}
+}
+
+// PortCheck 实时校验隧道端口是否可用；suggest=1 时额外分配一个空闲端口。
+// 返回字段：status、port（校验或建议的端口）、suggested（建议的空闲端口）、
+// available、code（ok / occupied / range / invalid）、range（允许的端口范围）。
+func (s *IndexController) PortCheck() {
+	if s.GetIntNoErr("meta") == 1 {
+		s.Data["json"] = map[string]interface{}{
+			"status": 1,
+			"range":  tool.AllowPortsText(),
+		}
+		s.ServeJSON()
+		return
+	}
+	mode := s.getEscapeString("type")
+	if mode == "" {
+		mode = "tcp"
+	}
+	port := s.GetIntNoErr("port")
+	code := "ok"
+	available := true
+	suggested := 0
+	if s.GetIntNoErr("suggest") == 1 || port <= 0 {
+		if sug := tool.GenerateServerPort(mode); sug > 0 {
+			suggested = sug
+			if port <= 0 {
+				port = sug
+			}
+		} else if port <= 0 {
+			available = false
+			code = "occupied"
 		}
 	}
+	if port > 0 {
+		if ok, reason := tool.CheckServerPortDetail(port, mode); !ok {
+			available = false
+			code = reason
+		}
+	} else {
+		available = false
+		if code == "ok" {
+			code = "invalid"
+		}
+	}
+	s.Data["json"] = map[string]interface{}{
+		"status":    1,
+		"port":      port,
+		"suggested": suggested,
+		"available": available,
+		"code":      code,
+		"range":     tool.AllowPortsText(),
+	}
+	s.ServeJSON()
 }
 
 func (s *IndexController) GetOneTunnel() {
@@ -200,13 +278,26 @@ func (s *IndexController) Edit() {
 		if t, err := file.GetDb().GetTask(id); err != nil {
 			s.error()
 		} else {
+			mode := s.getEscapeString("type")
+			target := s.getEscapeString("target")
+			password := s.getEscapeString("password")
+			localPath := s.getEscapeString("local_path")
+			if msg := validateTunnelInput(mode, target, password, localPath); msg != "" {
+				s.AjaxErr(msg)
+				return
+			}
 			clientId := s.GetIntNoErr("client_id")
+			if clientId == 0 {
+				s.AjaxErr("client is required")
+				return
+			}
 			if client, err := s.getClientOrCreateLocalhost(clientId); err != nil {
 				s.AjaxErr("modified error,the client is not exist")
 				return
 			} else {
 				t.Client = client
 			}
+			t.Mode = mode
 			if s.GetIntNoErr("port") != t.Port {
 				t.Port = s.GetIntNoErr("port")
 
@@ -220,11 +311,10 @@ func (s *IndexController) Edit() {
 				}
 			}
 			t.ServerIp = s.getEscapeString("server_ip")
-			t.Mode = s.getEscapeString("type")
-			t.Target = &file.Target{TargetStr: s.getEscapeString("target")}
-			t.Password = s.getEscapeString("password")
+			t.Target = &file.Target{TargetStr: target}
+			t.Password = password
 			t.Id = id
-			t.LocalPath = s.getEscapeString("local_path")
+			t.LocalPath = localPath
 			t.StripPre = s.getEscapeString("strip_pre")
 			t.Remark = s.getEscapeString("remark")
 
@@ -235,6 +325,8 @@ func (s *IndexController) Edit() {
 			}
 			t.Target.LocalProxy = localProxy
 			t.BypassGlobalPassword = s.GetBoolNoErr("bypass_global_password")
+			t.DestAclMode = s.aclModeFromString(s.getEscapeString("dest_acl_mode"))
+			t.DestAcl = s.getEscapeString("dest_acl")
 			file.GetDb().UpdateTask(t)
 			server.StopServer(t.Id)
 			server.StartTask(t.Id)
@@ -247,6 +339,7 @@ func (s *IndexController) Stop() {
 	id := s.GetIntNoErr("id")
 	if err := server.StopServer(id); err != nil {
 		s.AjaxErr("stop error")
+		return
 	}
 	s.AjaxOk("stop success")
 }
@@ -255,6 +348,7 @@ func (s *IndexController) Del() {
 	id := s.GetIntNoErr("id")
 	if err := server.DelTask(id); err != nil {
 		s.AjaxErr("delete error")
+		return
 	}
 	s.AjaxOk("delete success")
 }
@@ -263,6 +357,7 @@ func (s *IndexController) Start() {
 	id := s.GetIntNoErr("id")
 	if err := server.StartTask(id); err != nil {
 		s.AjaxErr("start error")
+		return
 	}
 	s.AjaxOk("start success")
 }
@@ -276,7 +371,7 @@ func (s *IndexController) HostList() {
 	} else {
 		start, length := s.GetAjaxParams()
 		clientId := s.GetIntNoErr("client_id")
-		list, cnt := file.GetDb().GetHost(start, length, clientId, s.getEscapeString("search"))
+		list, cnt := server.GetHostList(start, length, clientId, s.getEscapeString("search"), s.getEscapeString("sort"), s.getEscapeString("order"))
 		s.AjaxTable(list, cnt, cnt, nil)
 	}
 }
@@ -299,6 +394,7 @@ func (s *IndexController) DelHost() {
 	id := s.GetIntNoErr("id")
 	if err := file.GetDb().DelHost(id); err != nil {
 		s.AjaxErr("delete error")
+		return
 	}
 	s.AjaxOk("delete success")
 }
@@ -311,7 +407,16 @@ func (s *IndexController) AddHost() {
 		s.display("index/hadd")
 	} else {
 		clientId := s.GetIntNoErr("client_id")
-		id := int(file.GetDb().JsonDb.GetHostId())
+		host := s.getEscapeString("host")
+		target := s.getEscapeString("target")
+		if msg := validateHostInput(host, target); msg != "" {
+			s.AjaxErr(msg)
+			return
+		}
+		if clientId == 0 {
+			s.AjaxErr("client is required")
+			return
+		}
 
 		// 判断是否为本机客户端，如果是则自动设置LocalProxy为true
 		localProxy := s.GetBoolNoErr("local_proxy")
@@ -320,9 +425,8 @@ func (s *IndexController) AddHost() {
 		}
 
 		h := &file.Host{
-			Id:                   id,
-			Host:                 s.getEscapeString("host"),
-			Target:               &file.Target{TargetStr: s.getEscapeString("target"), LocalProxy: localProxy},
+			Host:                 host,
+			Target:               &file.Target{TargetStr: target, LocalProxy: localProxy},
 			HeaderChange:         s.getEscapeString("header"),
 			HostChange:           s.getEscapeString("hostchange"),
 			Remark:               s.getEscapeString("remark"),
@@ -333,19 +437,24 @@ func (s *IndexController) AddHost() {
 			CertFilePath:         s.getEscapeString("cert_file_path"),
 			AutoHttps:            s.GetBoolNoErr("AutoHttps"),
 			BypassGlobalPassword: s.GetBoolNoErr("bypass_global_password"),
+			PathRewrite:          s.getEscapeString("path_rewrite"),
+			RedirectURL:          s.getEscapeString("redirect_url"),
 		}
 		var err error
 		if h.Client, err = s.getClientOrCreateLocalhost(clientId); err != nil {
 			s.AjaxErr("add error the client can not be found")
+			return
 		}
 		if h.Client.MaxTunnelNum != 0 && h.Client.GetTunnelNum() >= h.Client.MaxTunnelNum {
 			s.AjaxErr("The number of tunnels exceeds the limit")
+			return
 		}
 
 		if err := file.GetDb().NewHost(h); err != nil {
 			s.AjaxErr("add fail" + err.Error())
+			return
 		}
-		s.AjaxOkWithId("add success", id)
+		s.AjaxOkWithId("add success", h.Id)
 	}
 }
 
@@ -364,9 +473,20 @@ func (s *IndexController) EditHost() {
 		if h, err := file.GetDb().GetHostById(id); err != nil {
 			s.error()
 		} else {
-			if h.Host != s.getEscapeString("host") {
+			host := s.getEscapeString("host")
+			target := s.getEscapeString("target")
+			if msg := validateHostInput(host, target); msg != "" {
+				s.AjaxErr(msg)
+				return
+			}
+			clientId := s.GetIntNoErr("client_id")
+			if clientId == 0 {
+				s.AjaxErr("client is required")
+				return
+			}
+			if h.Host != host {
 				tmpHost := new(file.Host)
-				tmpHost.Host = s.getEscapeString("host")
+				tmpHost.Host = host
 				tmpHost.Location = s.getEscapeString("location")
 				tmpHost.Scheme = s.getEscapeString("scheme")
 				if file.GetDb().IsHostExist(tmpHost) {
@@ -374,13 +494,13 @@ func (s *IndexController) EditHost() {
 					return
 				}
 			}
-			if client, err := s.getClientOrCreateLocalhost(s.GetIntNoErr("client_id")); err != nil {
+			if client, err := s.getClientOrCreateLocalhost(clientId); err != nil {
 				s.AjaxErr("modified error,the client is not exist")
 			} else {
 				h.Client = client
 			}
-			h.Host = s.getEscapeString("host")
-			h.Target = &file.Target{TargetStr: s.getEscapeString("target")}
+			h.Host = host
+			h.Target = &file.Target{TargetStr: target}
 			h.HeaderChange = s.getEscapeString("header")
 			h.HostChange = s.getEscapeString("hostchange")
 			h.Remark = s.getEscapeString("remark")
@@ -388,9 +508,10 @@ func (s *IndexController) EditHost() {
 			h.Scheme = s.getEscapeString("scheme")
 			h.KeyFilePath = s.getEscapeString("key_file_path")
 			h.CertFilePath = s.getEscapeString("cert_file_path")
+			h.PathRewrite = s.getEscapeString("path_rewrite")
+			h.RedirectURL = s.getEscapeString("redirect_url")
 
 			// 判断是否为本机客户端，如果是则自动设置LocalProxy为true
-			clientId := s.GetIntNoErr("client_id")
 			localProxy := s.GetBoolNoErr("local_proxy")
 			if clientId == common.LOCALHOST_CLIENT_ID {
 				localProxy = true

@@ -25,6 +25,7 @@ type HTTPError struct {
 type HttpReverseProxy struct {
 	proxy                 *ReverseProxy
 	responseHeaderTimeout time.Duration
+	task                  *file.Tunnel // 所属隧道，用于隧道级流量统计
 }
 type flowConn struct {
 	io.ReadWriteCloser
@@ -95,6 +96,7 @@ func (*flowConn) SetWriteDeadline(t time.Time) error { return nil }
 func NewHttpReverseProxy(s *httpServer) *HttpReverseProxy {
 	rp := &HttpReverseProxy{
 		responseHeaderTimeout: 30 * time.Second,
+		task:                  s.task,
 	}
 	local, _ := net.ResolveTCPAddr("tcp", "127.0.0.1")
 	proxy := NewReverseProxy(&httputil.ReverseProxy{
@@ -163,6 +165,7 @@ func NewHttpReverseProxy(s *httpServer) *HttpReverseProxy {
 		}, nil
 	}
 	rp.proxy = proxy
+	rp.proxy.task = rp.task
 	return rp
 }
 
@@ -176,6 +179,7 @@ func NewHTTPError(code int, errmsg string) error {
 type ReverseProxy struct {
 	*httputil.ReverseProxy
 	WebSocketDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	task                 *file.Tunnel // 所属隧道，用于隧道级流量统计
 }
 
 func IsWebsocketRequest(req *http.Request) bool {
@@ -248,16 +252,16 @@ func (p *ReverseProxy) serveWebSocket(rw http.ResponseWriter, req *http.Request,
 
 	req.Write(targetConn)
 
-	Join(conn, targetConn, host)
+	Join(conn, targetConn, host, p.task)
 }
 
-func Join(c1 io.ReadWriteCloser, c2 io.ReadWriteCloser, host *file.Host) (inCount int64, outCount int64) {
+func Join(c1 io.ReadWriteCloser, c2 io.ReadWriteCloser, host *file.Host, task *file.Tunnel) (inCount int64, outCount int64) {
 	var wait sync.WaitGroup
 	pipe := func(to io.ReadWriteCloser, from io.ReadWriteCloser, count *int64) {
 		defer to.Close()
 		defer from.Close()
 		defer wait.Done()
-		goroutine.CopyBuffer(to, from, host.Client.Flow, nil, "")
+		goroutine.CopyBuffer(to, from, host.Client.Flow, task, host, "")
 		//*count, _ = io.Copy(to, from)
 	}
 

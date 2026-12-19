@@ -1,62 +1,182 @@
-<div class="wrapper wrapper-content">
-    <!--全局参数-->
-    <div class="row">
-        <div class="col-lg-12">
-            <div class="ibox float-e-margins">
-                <div class="ibox-title">
-                    <h5 langtag="word-globalparam"></h5>
-                </div>
-                <div class="ibox-content">
-
-                    <form class="form-horizontal">
-                        <div class="form-group" id="black_ip_list">
-                            <label class="control-label font-bold" langtag="word-globalblackiplist"></label>
-                            <div class="col-sm-4">
-                                <textarea class="form-control" rows="10" type="text" name="globalBlackIpList" placeholder=""
-                                          langtag="info-suchasblackiplist">{{.globalBlackIpList}}</textarea>
-                                <span class="help-block m-b-none" langtag="info-descblackiplist"></span>
-                            </div>
-                        </div>
-
-                        <div class="form-group" id="white_ip_list">
-                            <label class="control-label font-bold" langtag="word-globalwhiteiplist"></label>
-                            <div class="col-sm-4">
-                                <textarea class="form-control" rows="10" type="text" name="globalWhiteIpList" placeholder=""
-                                          langtag="info-suchaswhiteiplist">{{.globalWhiteIpList}}</textarea>
-                                <span class="help-block m-b-none" langtag="info-descwhiteiplist"></span>
-                            </div>
-                        </div>
-
-                        <div class="form-group" id="global_password">
-                            <label class="control-label font-bold" langtag="word-globalpassword">全局访问密码</label>
-                            <div class="col-sm-4">
-                                <input class="form-control" type="password" name="globalPassword" placeholder=""
-                                       langtag="info-globalpassword" value="{{.globalPassword}}">
-                                <span class="help-block m-b-none" langtag="info-descglobalpassword">设置后，所有通过NPS代理的访问都需要先输入此密码进行验证（留空表示不启用）。</span>
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <div class="col-sm-4 col-sm-offset-2">
-                                <button class="btn btn-success" type="button"
-                                        onclick="submitform('global', '{{.web_base_url}}/global/save', $('form').serializeArray())">
-                                    <i class="fa fa-fw fa-lg fa-check-circle"></i> <span langtag="word-save"></span>
-                                </button>
-                            </div>
-                        </div>
-                    </form>
-                </div>
-            </div>
+<div class="wrapper wrapper-content nps-settings-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <h2 langtag="word-globalparam"></h2>
+            <p langtag="info-globalpagedesc"></p>
         </div>
+        <a class="nps-back" href="{{.web_base_url}}/global/banlist">
+            <i class="fa fa-user-shield"></i> <span langtag="word-banlistmanage"></span>
+        </a>
     </div>
 
+    <form id="globalForm" class="nps-settings-form" onsubmit="return false">
+        <div class="nps-settings-grid">
 
+            <!-- 全局访问密码 -->
+            <section class="nps-card">
+                <div class="nps-card-head">
+                    <span class="nps-card-ico"><i class="fa fa-key"></i></span>
+                    <div class="nps-card-heading">
+                        <h4 langtag="word-globalpassword"></h4>
+                        <p langtag="info-descglobalpassword"></p>
+                    </div>
+                    <div class="nps-card-meta">
+                        {{if .globalPassword}}
+                        <span class="nps-pill nps-pill-on" id="pwdStateOn" langtag="word-enabled"></span>
+                        <span class="nps-pill nps-pill-off" id="pwdStateOff" langtag="word-disabled" style="display:none"></span>
+                        {{else}}
+                        <span class="nps-pill nps-pill-on" id="pwdStateOn" langtag="word-enabled" style="display:none"></span>
+                        <span class="nps-pill nps-pill-off" id="pwdStateOff" langtag="word-disabled"></span>
+                        {{end}}
+                    </div>
+                </div>
+                <div class="nps-card-body">
+                    <div class="form-group" id="global_password">
+                        <div class="nps-input-wrap">
+                            <input class="form-control" type="password" id="globalPasswordInput" name="globalPassword"
+                                   placeholder="留空表示不启用" langtag="info-globalpassword"
+                                   value="{{.globalPassword}}" autocomplete="new-password">
+                            <button type="button" class="nps-input-eye" id="globalPasswordEye" tabindex="-1">
+                                <i class="fa fa-eye"></i>
+                            </button>
+                        </div>
+                        <span class="nps-field-hint" langtag="info-globalpassword"></span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 判定规则说明 -->
+            <section class="nps-card">
+                <div class="nps-card-head">
+                    <span class="nps-card-ico nps-ico-blue"><i class="fa fa-shield-alt"></i></span>
+                    <div class="nps-card-heading">
+                        <h4 langtag="word-globalauthrule"></h4>
+                        <p langtag="info-globalauthrule"></p>
+                    </div>
+                </div>
+                <div class="nps-card-body">
+                    <ol class="nps-rule-list">
+                        <li class="is-primary">
+                            <span class="nps-rule-num">1</span>
+                            <div class="nps-rule-body">
+                                <strong langtag="word-rule-white"></strong>
+                                <span class="nps-rule-desc" langtag="info-rule-white"></span>
+                            </div>
+                        </li>
+                        <li>
+                            <span class="nps-rule-num">2</span>
+                            <div class="nps-rule-body">
+                                <strong langtag="word-rule-password"></strong>
+                                <span class="nps-rule-desc" langtag="info-rule-password"></span>
+                            </div>
+                        </li>
+                        <li>
+                            <span class="nps-rule-num">3</span>
+                            <div class="nps-rule-body">
+                                <strong langtag="word-rule-black"></strong>
+                                <span class="nps-rule-desc" langtag="info-rule-black"></span>
+                            </div>
+                        </li>
+                        <li>
+                            <span class="nps-rule-num">4</span>
+                            <div class="nps-rule-body">
+                                <strong langtag="word-rule-mac"></strong>
+                                <span class="nps-rule-desc" langtag="info-rule-mac"></span>
+                            </div>
+                        </li>
+                    </ol>
+                </div>
+            </section>
+
+            <!-- 全局 IP 白名单 -->
+            <section class="nps-card">
+                <div class="nps-card-head">
+                    <span class="nps-card-ico"><i class="fa fa-list-ol"></i></span>
+                    <div class="nps-card-heading">
+                        <h4 langtag="word-globalwhiteiplist"></h4>
+                        <p langtag="info-descwhiteiplist"></p>
+                    </div>
+                </div>
+                <div class="nps-card-body">
+                    <div class="nps-access-table" data-type="ip" data-name="globalWhiteIpList"
+                         data-rows='{{.globalWhiteIpListJson}}'></div>
+                </div>
+            </section>
+
+            <!-- 全局 IP 黑名单 -->
+            <section class="nps-card">
+                <div class="nps-card-head">
+                    <span class="nps-card-ico nps-ico-red"><i class="fa fa-ban"></i></span>
+                    <div class="nps-card-heading">
+                        <h4 langtag="word-globalblackiplist"></h4>
+                        <p langtag="info-descblackiplist"></p>
+                    </div>
+                </div>
+                <div class="nps-card-body">
+                    <div class="nps-access-table" data-type="ip" data-name="globalBlackIpList"
+                         data-rows='{{.globalBlackIpListJson}}'></div>
+                </div>
+            </section>
+
+            <!-- 全局 MAC 白名单 -->
+            <section class="nps-card nps-span-2">
+                <div class="nps-card-head">
+                    <span class="nps-card-ico nps-ico-violet"><i class="fa fa-microchip"></i></span>
+                    <div class="nps-card-heading">
+                        <h4 langtag="word-globalmacwhitelist"></h4>
+                        <p langtag="info-descmacwhitelist"></p>
+                    </div>
+                </div>
+                <div class="nps-card-body">
+                    <div class="nps-access-table" data-type="mac" data-name="globalMacList"
+                         data-rows='{{.globalMacListJson}}'></div>
+                </div>
+            </section>
+
+        </div>
+    </form>
+
+    <div class="nps-save-bar" id="npsSaveBar">
+        <span class="nps-dirty" id="npsDirtyHint">
+            <i class="fa fa-circle"></i><span langtag="info-unsavedchanges"></span>
+        </span>
+        <button class="btn btn-primary" type="button" id="globalSaveBtn">
+            <i class="fa fa-check"></i><span langtag="word-save"></span>
+        </button>
+    </div>
 </div>
 
 <script>
-    window.addEventListener('resize', () => {
-        for (var key in charts) {
-            charts[key].resize();
+    (function () {
+        var $form = $('#globalForm');
+        var $pwd = $('#globalPasswordInput');
+        var dirty = false;
+
+        function syncPwdState() {
+            var on = $.trim($pwd.val()) !== '';
+            $('#pwdStateOn').toggle(on);
+            $('#pwdStateOff').toggle(!on);
         }
-    });
+
+        function markDirty() {
+            if (dirty) { return; }
+            dirty = true;
+            $('#npsDirtyHint').addClass('is-on');
+        }
+
+        // 任意输入 / 名单增删都视为有未保存修改
+        $form.on('input change', 'input, select, textarea', function () {
+            markDirty();
+            if (this.id === 'globalPasswordInput') { syncPwdState(); }
+        });
+        $form.on('click', '.nps-at-add, .nps-at-del', function () {
+            markDirty();
+            syncPwdState();
+        });
+
+        // 保存：沿用既有 submitform，成功后刷新页面
+        $('#globalSaveBtn').on('click', function () {
+            submitform('global', '{{.web_base_url}}/global/save', $form.serializeArray());
+        });
+    })();
 </script>

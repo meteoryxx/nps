@@ -21,6 +21,7 @@ import (
 	"ehang.io/nps/lib/file"
 	"ehang.io/nps/lib/goroutine"
 	"ehang.io/nps/server/connection"
+	"ehang.io/nps/web"
 	"github.com/astaxie/beego"
 	"github.com/astaxie/beego/logs"
 )
@@ -59,7 +60,7 @@ func NewHttp(bridge *bridge.Bridge, c *file.Tunnel, httpPort, httpsPort int, use
 
 func (s *httpServer) Start() error {
 	var err error
-	if s.errorContent, err = common.ReadAllFromFile(filepath.Join(common.GetRunPath(), "web", "static", "page", "error.html")); err != nil {
+	if s.errorContent, err = web.ReadStaticFile("page/error.html"); err != nil {
 		s.errorContent = []byte("nps 404")
 	}
 	if s.httpPort > 0 {
@@ -116,6 +117,14 @@ func (s *httpServer) handleTunneling(w http.ResponseWriter, r *http.Request) {
 	// 自动 http 301 https
 	if host.AutoHttps && r.TLS == nil {
 		http.Redirect(w, r, "https://"+r.Host+r.RequestURI, http.StatusMovedPermanently)
+		return
+	}
+
+	// 307 重定向（RedirectURL 支持 {host} {path} 变量，{path} 含查询串）
+	if host.RedirectURL != "" {
+		target := strings.ReplaceAll(host.RedirectURL, "{host}", r.Host)
+		target = strings.ReplaceAll(target, "{path}", r.URL.RequestURI())
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 		return
 	}
 
@@ -282,7 +291,7 @@ reset:
 			}
 		}()
 
-		err1 := goroutine.CopyBuffer(c, connClient, host.Client.Flow, nil, "")
+		err1 := goroutine.CopyBuffer(c, connClient, host.Client.Flow, s.task, host, "")
 		if err1 != nil {
 			return
 		}
@@ -312,6 +321,7 @@ reset:
 				}
 				logs.Trace("%s request, method %s, host %s, url %s, remote address %s, return cache", r.URL.Scheme, r.Method, r.Host, r.URL.Path, c.RemoteAddr().String())
 				host.Client.Flow.Add(int64(n), int64(n))
+				host.Flow.Add(int64(n), int64(n))
 				//if return cache and does not create a new conn with client and Connection is not set or close, close the connection.
 				if strings.ToLower(r.Header.Get("Connection")) == "close" || strings.ToLower(r.Header.Get("Connection")) == "" {
 					break
@@ -323,6 +333,16 @@ reset:
 		//change the host and header and set proxy setting
 		common.ChangeHostAndHeader(r, host.HostChange, host.HeaderChange, c.Conn.RemoteAddr().String())
 
+		// 路径重写：将 Location 前缀替换为 PathRewrite；含 {path} 变量时替换为完整原始路径
+		if host.PathRewrite != "" && strings.HasPrefix(r.URL.Path, host.Location) {
+			origPath := r.URL.Path
+			if strings.Contains(host.PathRewrite, "{path}") {
+				r.URL.Path = strings.ReplaceAll(host.PathRewrite, "{path}", origPath)
+			} else {
+				r.URL.Path = host.PathRewrite + origPath[len(host.Location):]
+			}
+		}
+
 		logs.Info("%s request, method %s, host %s, url %s, remote address %s, target %s", r.URL.Scheme, r.Method, r.Host, r.URL.Path, remoteAddr, lk.Host)
 
 		//write
@@ -333,6 +353,7 @@ reset:
 			break
 		}
 		host.Client.Flow.Add(int64(lenConn.Len), int64(lenConn.Len))
+		host.Flow.Add(int64(lenConn.Len), int64(lenConn.Len))
 
 	readReq:
 		//read req from connection

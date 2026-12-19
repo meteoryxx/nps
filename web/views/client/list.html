@@ -22,6 +22,8 @@
                     <div id="toolbar">
                         <a href="{{.web_base_url}}/client/add" class="btn btn-primary dim">
                         <i class="fa fa-fw fa-lg fa-plus"></i> <span langtag="word-add"></span></a>
+                        <a href="#" onclick="batchDelete('{{.web_base_url}}/client/del');return false;" class="btn btn-danger dim">
+                        <i class="fa fa-fw fa-lg fa-trash"></i> <span langtag="word-batchdelete"></span></a>
                     </div>
                     <table id="taskList_table" class="table-striped table-hover" data-mobile-responsive="true"></table>
                 </div>
@@ -44,6 +46,15 @@
         method: 'post', // 服务器数据的请求方式 get or post
         url: "{{.web_base_url}}/client/list", // 服务器数据的加载地址
         contentType: "application/x-www-form-urlencoded",
+        queryParams: function (params) {
+            return {
+                "offset": params.offset,
+                "limit": params.limit,
+                "search": params.search,
+                "sort": params.sort,
+                "order": params.order
+            }
+        },
         striped: true, // 设置为true会有隔行变色效果
         search: true,
         showHeader: true,
@@ -52,9 +63,11 @@
         pagination: true,//分页
         sidePagination: 'server',//服务器端分页
         pageNumber: 1,
-        pageList: [5, 10, 20, 50],//分页步进值
+        pageSize: npsPageSize.get(),//每页条数，优先使用上次选择
+        pageList: npsPageSize.list,//分页步进值
+        onPageChange: function (number, size) { npsPageSize.save(size); },
         detailView: true,
-        smartDisplay: true, // 智能显示 pagination 和 cardview 等
+        smartDisplay: false, // 始终显示完整的每页条数和分页栏
         onExpandRow: function () {$('body').setLang ('.detail-view');},
         onPostBody: function (data) { if ($(this)[0].locale != undefined ) $('body').setLang ('#table'); },
         detailFormatter: function (index, row, element) {
@@ -70,9 +83,12 @@
                 + '<b langtag="word-crypt"></b>: <span langtag="word-' + row.Cnf.Crypt + '"></span>&emsp;'
                 + '<b langtag="word-compress"></b>: <span langtag="word-' + row.Cnf.Compress + '"></span>&emsp;'
                 + '<b langtag="word-connectbyconfig"></b>: <span langtag="word-' + row.ConfigConnAllow + '"></span>&emsp;<br/><br/>'
-                + '<b langtag="word-blackip"></b>: ' + row.BlackIpList + '&emsp;<br/><br/>'
-                + '<b langtag="word-createtime"></b>: ' + row.CreateTime + '&emsp;<br/><br/>'
-                + '<b langtag="word-lastonlinetime"></b>: ' + row.LastOnlineTime + '&emsp;<br/><br/>'
+                + '<b langtag="word-blackip"></b>: ' + renderAccessList(row.BlackIpList) + '&emsp;<br/>'
+                + '<b langtag="word-macwhitelist"></b>: ' + (window.renderAccessList ? renderAccessList(row.MacList) : '-') + '&emsp;<br/>'
+                + '<b langtag="word-macaddress"></b>: ' + (row.MacAddress ? '<span class="nps-badge nps-badge-mac">' + row.MacAddress + '</span>' : '-') + '&emsp;<br/><br/>'
+                + '<b langtag="word-createtime"></b>: ' + row.CreateTime + '&emsp;<br/>'
+                + '<b langtag="word-lastonlinetime"></b>: ' + row.LastOnlineTime + '&emsp;<br/>'
+                + '<b langtag="word-expiretime"></b>: ' + (row.ExpireTime || '<span langtag="info-unrestricted"></span>') + '&emsp;<br/><br/>'
                 + '<b langtag="word-quicklycommand"></b>: <span>' + encodeToBase64('{{.ip}}:{{.p}} ' + row.VerifyKey)   + '</span>&emsp;<button class="copy btn btn-info btn-xs" onclick="copyCommand(this)" data-clipboard-text="">复制</button><br/>'
                 + '<b langtag="word-commandclient"></b>: ' + "<code>./npc{{.win}} -server={{.ip}}:{{.p}} -vkey=" + row.VerifyKey + " -type=" +{{.bridgeType}} +"</code><button class=\"copy btn btn-info btn-xs\" onclick=\"copyCommand(this)\" data-clipboard-text=\"\">复制</button><br/>"
                 + '<b langtag="word-commandclient-tls"></b>: ' + "<code>./npc{{.win}} -server={{.ip}}:{{.tls_p}} -vkey=" + row.VerifyKey + " -tls_enable=true</code><button class=\"copy btn btn-info btn-xs\" onclick=\"copyCommand(this)\" data-clipboard-text=\"\">复制</button>"
@@ -80,27 +96,36 @@
         //表格的列
         columns: [
             {
+                checkbox: true,
+                align: 'center',
+                valign: 'middle'
+            },
+            {
                 field: 'Id',//域值
                 title: '<span langtag="word-id"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true//false表示不显示
             },
             {
                 field: 'Remark',//域值
                 title: '<span langtag="word-remark"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true//false表示不显示
             },
             {
                 field: 'Version',//域值
                 title: '<span langtag="word-version"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true//false表示不显示
             },
             {
                 field: 'VerifyKey',//域值
                 title: '<span langtag="word-verifykey"></span>',//标题
                 halign: 'center',
+                sortable: true,
                 visible: true,//false表示不显示
                 formatter: function (value, row, index) {
                     if (!row.NoStore) {
@@ -114,6 +139,14 @@
                 field: 'Addr',//域值
                 title: '<span langtag="word-address"></span>',//标题
                 halign: 'center',
+                sortable: true,
+                visible: true//false表示不显示
+            },
+            {
+                field: 'LocalAddr',//域值
+                title: '<span langtag="word-localaddr"></span>',//标题
+                halign: 'center',
+                sortable: true,
                 visible: true//false表示不显示
             },
             {
@@ -137,10 +170,11 @@
                 }
             },
             {
-                field: 'IsConnect',//域值
+                field: 'NowRate',//域值
                 title: '<span langtag="word-speed"></span>',//内容
                 halign: 'center',
                 visible: true,//false表示不显示
+                sortable: true,
                 formatter: function (value, row, index) {
                     return changeunit(row.Rate.NowRate) + "/S"
                 }
@@ -151,11 +185,12 @@
                 align: 'center',
                 halign: 'center',
                 visible: true,//false表示不显示
+                sortable: true,
                 formatter: function (value, row, index) {
                     if (value) {
                         return '<span class="badge badge-primary" langtag="word-open"></span>'
                     } else {
-                        return '<span class="badge badge-badge" langtag="word-close"></span>'
+                        return '<span class="nps-badge nps-badge-offline" langtag="word-close"></span>'
                     }
                 }
             },
@@ -164,12 +199,15 @@
                 title: '<span langtag="word-connect"></span>',//内容
                 align: 'center',
                 halign: 'center',
+                sortable: true,
                 visible: true,//false表示不显示
                 formatter: function (value, row, index) {
                     if (value) {
-                        return '<span class="badge badge-primary" langtag="word-online"></span>'
+                        return '<span class="nps-badge nps-badge-online" langtag="word-online"></span>'
+                            + '<a href="javascript:void(0)" class="btn btn-outline btn-default btn-xs" style="margin-left:4px" '
+                            + 'onclick="pingClient(' + row.Id + ', this)" title="ping"><i class="fa fa-heartbeat"></i></a>'
                     } else {
-                        return '<span class="badge badge-badge" langtag="word-offline"></span>'
+                        return '<span class="nps-badge nps-badge-offline" langtag="word-offline"></span>'
                     }
                 }
             },
@@ -235,5 +273,21 @@
         toastr.error('复制失败', '提示');
     });
 
+    // 客户端延迟检测：点击心跳按钮测量到客户端的连接往返时延
+    function pingClient(id, el) {
+        $.post('{{.web_base_url}}/client/pingclient', {id: id}, function (res) {
+            if (res.code === 1) {
+                if (res.rtt >= 0) {
+                    toastr.success('Ping ' + res.rtt + ' ms');
+                } else {
+                    toastr.error('Ping failed', '提示');
+                }
+            } else {
+                toastr.error('client not found', '提示');
+            }
+        }).fail(function () {
+            toastr.error('Ping request failed', '提示');
+        });
+    }
 
 </script>

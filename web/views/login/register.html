@@ -19,7 +19,7 @@
     <script src="{{.web_base_url}}/static/js/jquery-3.4.1.min.js"></script>
     <script src="{{.web_base_url}}/static/js/bootstrap.min.js"></script>
     <!-- Latest compiled and minified Locales -->
-    <script src="{{.web_base_url}}/static/js/language.js?v=20250528" type="text/javascript"></script>
+    <script src="{{.web_base_url}}/static/js/language.js?v={{ static_ver "static/js/language.js" }}" type="text/javascript"></script>
 
 </head>
 
@@ -48,7 +48,7 @@
             </div>
             <button onclick="register()" type="submit" class="btn btn-primary block full-width m-b" langtag="word-register"></button>
             <p class="text-muted text-center"><small langtag="info-haveaccount"></small></p>
-            <a class="btn btn-sm btn-white btn-block" href="{{.web_base_url}}/login/meteor" langtag="word-login"></a>
+            <a class="btn btn-sm btn-white btn-block" href="{{login_url}}" langtag="word-login"></a>
         </form>
     </div>
     <hr/>
@@ -59,7 +59,7 @@
         <div><strong langtag="word-copyright"></strong> <span langtag="application"></span> &copy; 2018-2019</div>
     </div>
 <script>
-    window.nps = { "web_base_url": {{.web_base_url}} }
+    window.nps = { "web_base_url": {{.web_base_url}}, "static_ver": "{{ static_ver "static/page/languages.xml" }}" }
     function register() {
         $.ajax({
             type: "POST",
@@ -68,7 +68,7 @@
             success: function (res) {
                 alert(res.msg)
                 if (res.status) {
-                    window.location.href = "{{.web_base_url}}/login/meteor"
+                    window.location.href = "{{login_url}}"
                 }
             }
         })

@@ -9814,3 +9814,9 @@ body.md-skin {
     margin: 0;
   }
 }
+
+/* required field validation */
+.form-control.is-invalid {
+  border-color: #ed5565 !important;
+  box-shadow: 0 0 0 0.1rem rgba(237, 85, 101, .15);
+}

@@ -2,12 +2,12 @@ package client
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"log"
 	"math"
 	"math/rand"
@@ -26,6 +26,7 @@ import (
 	"ehang.io/nps/lib/crypt"
 	"ehang.io/nps/lib/version"
 	"github.com/astaxie/beego/logs"
+	"github.com/gorilla/websocket"
 	"github.com/xtaci/kcp-go"
 	"golang.org/x/net/proxy"
 )
@@ -147,7 +148,7 @@ re:
 		}
 		vkey = string(b)
 	}
-	ioutil.WriteFile(filepath.Join(common.GetTmpPath(), "npc_vkey.txt"), []byte(vkey), 0600)
+	os.WriteFile(filepath.Join(common.GetTmpPath(), "npc_vkey.txt"), []byte(vkey), 0600)
 
 	//send hosts to server
 	for _, v := range cnf.Hosts {
@@ -242,6 +243,27 @@ func NewConn(tp string, vkey string, server string, connType string, proxyUrl st
 			//_, err = header.WriteTo(connection)
 			//_, err = io.WriteString(connection, "HELO")
 		}
+	} else if tp == "ws" || tp == "wss" {
+		// WebSocket 传输：服务端需开启 ws_bridge_port / wss_bridge_port
+		scheme := "ws"
+		if tp == "wss" {
+			scheme = "wss"
+		}
+		timeout := 10 * time.Second
+		var wsConn *websocket.Conn
+		if tp == "ws" {
+			wsConn, _, err = conn.DialWS(scheme+"://"+server, "", timeout)
+		} else {
+			sni := server
+			if i := strings.LastIndex(sni, ":"); i > 0 {
+				sni = sni[:i]
+			}
+			wsConn, _, err = conn.DialWSS(scheme+"://"+server, "", sni, timeout)
+		}
+		if err != nil {
+			return nil, err
+		}
+		connection = conn.NewWsConn(wsConn)
 	} else {
 		sess, err = kcp.DialWithOptions(server, nil, 10, 3)
 		if err == nil {
@@ -276,13 +298,54 @@ func NewConn(tp string, vkey string, server string, connType string, proxyUrl st
 	if _, err := c.Write([]byte(common.Getverifyval(vkey))); err != nil {
 		return nil, err
 	}
+	//读取服务端的握手标志。
+	//
+	//服务端握手成功时只会返回以下二者之一（互斥，长度均为4字节）：
+	//   - VERIFY_SUCCESS("sucs")：未启用 MAC 白名单
+	//   - VERIFY_MAC_REQ("macq")：已启用 MAC 白名单，要求客户端上报 MAC
+	//旧版服务端只认识 sucs，因此新版客户端连接旧版服务端时不会上报 MAC，
+	//按原有协议继续工作；旧版客户端收到 macq 时因为不等于 VERIFY_EER("vkey")
+	//同样认为验证通过，也不上报 MAC。双向兼容，且流中不会残留多余字节。
+	needMacReport := false
 	if s, err := c.ReadFlag(); err != nil {
 		return nil, err
-	} else if s == common.VERIFY_EER {
-		return nil, errors.New(fmt.Sprintf("Validation key %s incorrect", vkey))
+	} else {
+		switch s {
+		case common.VERIFY_EER:
+			return nil, errors.New(fmt.Sprintf("Validation key %s incorrect", vkey))
+		case common.VERIFY_MAC_REQ:
+			//服务端要求上报 MAC，继续往下走
+			needMacReport = true
+		}
 	}
+	if needMacReport {
+		//上报本机MAC地址，供服务端做设备白名单校验。
+		//必须在 connType 之前发送：服务端在读取 connType 前会先取走 MAC 帧，
+		//这样可避免服务端与客户端之间的时序竞争。
+		if err := c.SendMacAddress(common.GetMacAddress()); err != nil {
+			logs.Warn("report mac address failed:", err.Error())
+		}
+	}
+	//随后发送连接类型。MAC帧与connType需连续发出，不能在此处等待服务端响应，
+	//否则会与服务端"先读connType再回复"的流程互相等待造成死锁。
 	if _, err := c.Write([]byte(connType)); err != nil {
 		return nil, err
+	}
+	if needMacReport {
+		//读取服务端的MAC校验结果（服务端在要求上报MAC时一定会返回该标志）
+		//此处必须设置读取超时，避免服务端异常时客户端永久阻塞。
+		c.SetReadDeadlineBySecond(5)
+		flag, err := c.ReadFlag()
+		c.ClearReadDeadline()
+		if err != nil {
+			return nil, err
+		}
+		switch flag {
+		case common.VERIFY_MAC_EER:
+			return nil, errors.New("MAC address is not in the server whitelist, connection rejected")
+		case common.VERIFY_MAC_OK:
+			logs.Info("MAC address verification passed")
+		}
 	}
 	c.SetAlive(tp)
 
@@ -339,10 +402,22 @@ func getRemoteAddressFromServer(rAddr string, localConn *net.UDPConn, md5Passwor
 }
 
 func handleP2PUdp(localAddr, rAddr, md5Password, role string) (remoteAddress string, c net.PacketConn, err error) {
+	// 服务端未正确配置 p2p_ip / p2p_port 时会返回空地址或 ":0"，
+	// 这里提前校验并给出明确提示，避免只报 strconv.Atoi 之类的难懂错误（#126）
+	if host, port, e := net.SplitHostPort(rAddr); e != nil || host == "" || port == "" || port == "0" {
+		err = fmt.Errorf("invalid p2p server address %q, please set p2p_ip and p2p_port in nps.conf", rAddr)
+		logs.Error(err)
+		return
+	}
+	// 统一成 IP:port 形式，便于与对端报文中的地址做比较（p2p_ip 也支持域名）
+	if u, e := net.ResolveUDPAddr("udp", rAddr); e == nil {
+		rAddr = u.String()
+	}
 	localConn, err := newUdpConnByAddr(localAddr)
 	if err != nil {
 		return
 	}
+	defer localConn.Close()
 	err = getRemoteAddressFromServer(rAddr, localConn, md5Password, role, 0)
 	if err != nil {
 		logs.Error(err)
@@ -359,39 +434,44 @@ func handleP2PUdp(localAddr, rAddr, md5Password, role string) (remoteAddress str
 		return
 	}
 	var remoteAddr1, remoteAddr2, remoteAddr3 string
+	// 修复：添加超时，避免无限等待远端响应
+	localConn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	buf := make([]byte, 1024)
 	for {
-		buf := make([]byte, 1024)
-		if n, addr, er := localConn.ReadFromUDP(buf); er != nil {
-			err = er
+		var n int
+		var addr *net.UDPAddr
+		n, addr, err = localConn.ReadFromUDP(buf)
+		if err != nil {
+			localConn.SetReadDeadline(time.Time{})
 			return
-		} else {
-			rAddr2, _ := getNextAddr(rAddr, 1)
-			rAddr3, _ := getNextAddr(rAddr, 2)
-			switch addr.String() {
-			case rAddr:
-				remoteAddr1 = string(buf[:n])
-			case rAddr2:
-				remoteAddr2 = string(buf[:n])
-			case rAddr3:
-				remoteAddr3 = string(buf[:n])
-			}
+		}
+		rAddr2, _ := getNextAddr(rAddr, 1)
+		rAddr3, _ := getNextAddr(rAddr, 2)
+		switch addr.String() {
+		case rAddr:
+			remoteAddr1 = string(buf[:n])
+		case rAddr2:
+			remoteAddr2 = string(buf[:n])
+		case rAddr3:
+			remoteAddr3 = string(buf[:n])
 		}
 		if remoteAddr1 != "" && remoteAddr2 != "" && remoteAddr3 != "" {
 			break
 		}
 	}
+	localConn.SetReadDeadline(time.Time{})
 	if remoteAddress, err = sendP2PTestMsg(localConn, remoteAddr1, remoteAddr2, remoteAddr3); err != nil {
 		return
 	}
+	// 说明：sendP2PTestMsg 内部已 defer localConn.Close()，此处端口已释放，可直接重新绑定（#126）
 	c, err = newUdpConnByAddr(localAddr)
 	return
 }
 
 func sendP2PTestMsg(localConn *net.UDPConn, remoteAddr1, remoteAddr2, remoteAddr3 string) (string, error) {
 	logs.Trace(remoteAddr3, remoteAddr2, remoteAddr1)
-	defer localConn.Close()
-	isClose := false
-	defer func() { isClose = true }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	interval, err := getAddrInterval(remoteAddr1, remoteAddr2, remoteAddr3)
 	if err != nil {
 		return "", err
@@ -410,10 +490,9 @@ func sendP2PTestMsg(localConn *net.UDPConn, remoteAddr1, remoteAddr2, remoteAddr
 		defer ticker.Stop()
 		for {
 			select {
+			case <-ctx.Done():
+				return
 			case <-ticker.C:
-				if isClose {
-					return
-				}
 				if _, err := localConn.WriteTo([]byte(common.WORK_P2P_CONNECT), remoteUdpAddr); err != nil {
 					return
 				}
@@ -436,10 +515,9 @@ func sendP2PTestMsg(localConn *net.UDPConn, remoteAddr1, remoteAddr2, remoteAddr
 					defer ticker.Stop()
 					for {
 						select {
+						case <-ctx.Done():
+							return
 						case <-ticker.C:
-							if isClose {
-								return
-							}
 							if _, err := localConn.WriteTo([]byte(common.WORK_P2P_CONNECT), remoteUdpAddr); err != nil {
 								return
 							}
@@ -501,39 +579,27 @@ func newUdpConnByAddr(addr string) (*net.UDPConn, error) {
 }
 
 func getNextAddr(addr string, n int) (string, error) {
-	arr := strings.Split(addr, ":")
-	if len(arr) != 2 {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
 		return "", errors.New(fmt.Sprintf("the format of %s incorrect", addr))
 	}
-	if p, err := strconv.Atoi(arr[1]); err != nil {
+	if p, err := strconv.Atoi(port); err != nil {
 		return "", err
 	} else {
-		return arr[0] + ":" + strconv.Itoa(p+n), nil
+		return net.JoinHostPort(host, strconv.Itoa(p+n)), nil
 	}
 }
 
 func getAddrInterval(addr1, addr2, addr3 string) (int, error) {
-	arr1 := strings.Split(addr1, ":")
-	if len(arr1) != 2 {
-		return 0, errors.New(fmt.Sprintf("the format of %s incorrect", addr1))
-	}
-	arr2 := strings.Split(addr2, ":")
-	if len(arr2) != 2 {
-		return 0, errors.New(fmt.Sprintf("the format of %s incorrect", addr2))
-	}
-	arr3 := strings.Split(addr3, ":")
-	if len(arr3) != 2 {
-		return 0, errors.New(fmt.Sprintf("the format of %s incorrect", addr3))
-	}
-	p1, err := strconv.Atoi(arr1[1])
+	p1, err := getAddrPort(addr1)
 	if err != nil {
 		return 0, err
 	}
-	p2, err := strconv.Atoi(arr2[1])
+	p2, err := getAddrPort(addr2)
 	if err != nil {
 		return 0, err
 	}
-	p3, err := strconv.Atoi(arr3[1])
+	p3, err := getAddrPort(addr3)
 	if err != nil {
 		return 0, err
 	}
@@ -544,6 +610,15 @@ func getAddrInterval(addr1, addr2, addr3 string) (int, error) {
 	return interVal, nil
 }
 
+// getAddrPort 从 host:port 中取出端口，兼容 IPv6（[::1]:8029）。
+func getAddrPort(addr string) (int, error) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0, errors.New(fmt.Sprintf("the format of %s incorrect", addr))
+	}
+	return strconv.Atoi(port)
+}
+
 func getRandomPortArr(min, max int) []int {
 	if min > max {
 		min, max = max, min
@@ -552,13 +627,13 @@ func getRandomPortArr(min, max int) []int {
 	for i := min; i <= max; i++ {
 		addrAddr[max-i] = i
 	}
-	rand.Seed(time.Now().UnixNano())
-	var r, temp int
+	r := rand.New(rand.NewSource(time.Now().UnixNano()))
+	var ri, temp int
 	for i := max - min; i > 0; i-- {
-		r = rand.Int() % i
+		ri = r.Int() % i
 		temp = addrAddr[i]
-		addrAddr[i] = addrAddr[r]
-		addrAddr[r] = temp
+		addrAddr[i] = addrAddr[ri]
+		addrAddr[ri] = temp
 	}
 	return addrAddr
 }

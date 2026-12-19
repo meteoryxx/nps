@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/rate"
 	"github.com/pkg/errors"
 )
@@ -35,7 +36,8 @@ type Client struct {
 	Cnf             *Config
 	Id              int        //id
 	VerifyKey       string     //verify key
-	Addr            string     //the ip of client
+	Addr            string     // client egress address as seen by server (RemoteAddr)
+	LocalAddr       string     // client private/LAN addresses reported by npc
 	Remark          string     //remark
 	Status          bool       //is allow connect
 	IsConnect       bool       //is the client connect
@@ -51,9 +53,12 @@ type Client struct {
 	ConfigConnAllow bool       //is allow connected by config file
 	MaxTunnelNum    int
 	Version         string
-	BlackIpList     []string
+	BlackIpList     AccessList // 客户端级IP黑名单
+	MacList         AccessList // MAC白名单，客户端上报MAC后校验
+	MacAddress      string     // 客户端最近一次上报的MAC地址
 	CreateTime      string
 	LastOnlineTime  string
+	ExpireTime      string // 到期时间,留空表示永不过期,格式 2006-01-02 15:04:05
 	sync.RWMutex
 }
 
@@ -63,6 +68,7 @@ func NewClient(vKey string, noStore bool, noDisplay bool) *Client {
 		Id:        0,
 		VerifyKey: vKey,
 		Addr:      "",
+		LocalAddr: "",
 		Remark:    "",
 		Status:    true,
 		IsConnect: false,
@@ -156,7 +162,47 @@ type Tunnel struct {
 	MultiAccount *MultiAccount
 	Health
 	BypassGlobalPassword bool `json:"bypass_global_password"` // 是否绕过全局密码验证
+	DestAclMode          int  `json:"dest_acl_mode"`          // 目标地址 ACL 模式：0=关闭 1=白名单 2=黑名单
+	DestAcl              string `json:"dest_acl"`             // 目标地址 ACL 条目（每行一个，支持 IP/CIDR/域名/通配符）
+	destAclCache         *destAclCache
 	sync.RWMutex
+}
+
+// 目标 ACL 模式常量
+const (
+	AclOff   = 0 // 关闭
+	AclWhite = 1 // 白名单（默认拒绝）
+	AclBlack = 2 // 黑名单（默认允许）
+)
+
+// destAclCache 缓存解析后的 ACL，避免每次连接重复解析
+type destAclCache struct {
+	raw string
+	acl *common.ProxyACL
+}
+
+// AllowsDestination 判断目标地址是否允许访问（按隧道级目标 ACL 配置）。
+// DestAclMode 为 0 或列表为空时始终允许（向后兼容）。
+func (s *Tunnel) AllowsDestination(addr string) bool {
+	if s == nil || s.DestAclMode == AclOff || s.DestAcl == "" {
+		return true
+	}
+	s.Lock()
+	if s.destAclCache == nil || s.destAclCache.raw != s.DestAcl {
+		s.destAclCache = &destAclCache{raw: s.DestAcl, acl: common.ParseProxyACL(s.DestAcl)}
+	}
+	acl := s.destAclCache.acl
+	s.Unlock()
+
+	if acl == nil || !acl.Enabled() {
+		return true
+	}
+	allowed := acl.Allows(addr)
+	if s.DestAclMode == AclWhite {
+		return allowed
+	}
+	// 黑名单模式：命中则拒绝
+	return !allowed
 }
 
 type Health struct {
@@ -184,7 +230,9 @@ type Host struct {
 	KeyFilePath          string
 	NoStore              bool
 	IsClose              bool
-	AutoHttps            bool // 自动https
+	AutoHttps            bool   // 自动https
+	PathRewrite          string `json:"path_rewrite"`          // 路径重写：将 Location 前缀替换为该值
+	RedirectURL          string `json:"redirect_url"`          // 307 重定向目标，支持 {host} {path} 变量
 	Flow                 *Flow
 	Client               *Client
 	Target               *Target //目标
@@ -206,20 +254,26 @@ type MultiAccount struct {
 }
 
 func (s *Target) GetRandomTarget() (string, error) {
+	s.Lock()
 	if s.TargetArr == nil {
-		s.TargetArr = strings.Split(s.TargetStr, "\n")
-	}
-	if len(s.TargetArr) == 1 {
-		return s.TargetArr[0], nil
+		arr := strings.Split(s.TargetStr, "\n")
+		s.TargetArr = make([]string, 0, len(arr))
+		for _, v := range arr {
+			v = strings.TrimRight(v, "\r")
+			if v != "" {
+				s.TargetArr = append(s.TargetArr, v)
+			}
+		}
 	}
 	if len(s.TargetArr) == 0 {
+		s.Unlock()
 		return "", errors.New("all inward-bending targets are offline")
 	}
-	s.Lock()
-	defer s.Unlock()
 	if s.nowIndex >= len(s.TargetArr)-1 {
 		s.nowIndex = -1
 	}
 	s.nowIndex++
-	return s.TargetArr[s.nowIndex], nil
+	addr := s.TargetArr[s.nowIndex]
+	s.Unlock()
+	return addr, nil
 }

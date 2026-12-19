@@ -4,14 +4,17 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"ehang.io/nps/bridge"
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/conn"
 	"ehang.io/nps/lib/file"
 	"ehang.io/nps/server/connection"
+	"ehang.io/nps/web"
 	"github.com/astaxie/beego"
 	"github.com/astaxie/beego/logs"
 )
@@ -63,8 +66,8 @@ func (s *WebServer) Start() error {
 		<-stop
 	}
 	beego.BConfig.WebConfig.Session.SessionOn = true
-	beego.SetStaticPath(beego.AppConfig.String("web_base_url")+"/static", filepath.Join(common.GetRunPath(), "web", "static"))
-	beego.SetViewsPath(filepath.Join(common.GetRunPath(), "web", "views"))
+	// Serve management UI from embedded assets only (no disk web/ directory).
+	web.InitBeegoAssets()
 	err := errors.New("Web management startup failure ")
 	var l net.Listener
 	if l, err = connection.GetWebManagerListener(); err == nil {
@@ -72,6 +75,15 @@ func (s *WebServer) Start() error {
 		if beego.AppConfig.String("web_open_ssl") == "true" {
 			keyPath := beego.AppConfig.String("web_key_file")
 			certPath := beego.AppConfig.String("web_cert_file")
+			// Resolve relative paths against the nps run path instead of the
+			// process working directory. Otherwise the web panel fails to start
+			// when nps runs from another directory (e.g. as a system service).
+			if !filepath.IsAbs(certPath) {
+				certPath = filepath.Join(common.GetRunPath(), certPath)
+			}
+			if !filepath.IsAbs(keyPath) {
+				keyPath = filepath.Join(common.GetRunPath(), keyPath)
+			}
 			err = http.ServeTLS(l, beego.BeeApp.Handlers, certPath, keyPath)
 		} else {
 			err = http.Serve(l, beego.BeeApp.Handlers)
@@ -106,7 +118,7 @@ func ProcessTunnel(c *conn.Conn, s *TunnelModeServer) error {
 			logs.Warn("tcp port %d ,client id %d,task id %d connect error %s (whitelisted)", s.task.Port, s.task.Client.Id, s.task.Id, err.Error())
 			return err
 		}
-		return s.DealClient(c, s.task.Client, targetAddr, nil, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, s.task)
+		return s.DealClient(c, s.task.Client, targetAddr, nil, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, s.task, nil)
 	}
 
 	// 全局密码认证检查 (如果隧道未设置 Bypass)
@@ -123,11 +135,36 @@ func ProcessTunnel(c *conn.Conn, s *TunnelModeServer) error {
 		return err
 	}
 
-	return s.DealClient(c, s.task.Client, targetAddr, nil, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, s.task)
+	// 隧道级目标 ACL 检查（DestAclMode=0 时始终允许，向后兼容）
+	if !s.task.AllowsDestination(targetAddr) {
+		logs.Warn("tcp tunnel target %s denied by dest acl, client id %d, task id %d", targetAddr, s.task.Client.Id, s.task.Id)
+		c.Close()
+		return errors.New("destination denied by dest acl")
+	}
+
+	return s.DealClient(c, s.task.Client, targetAddr, nil, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, s.task, nil)
 }
 
 // http proxy
 func ProcessHttp(c *conn.Conn, s *TunnelModeServer) error {
+	// rewriteAbsURI 将请求行中的绝对 URI（GET http://host/path）改写为
+	// origin-form（GET /path），符合 RFC 7230 代理行为，否则上游服务器会 404
+	rewriteAbsURI := func(rb []byte) []byte {
+		lines := strings.SplitN(string(rb), "\r\n", 2)
+		if len(lines) != 2 {
+			return rb
+		}
+		parts := strings.Split(lines[0], " ")
+		if len(parts) >= 2 && strings.HasPrefix(parts[1], "http://") || (len(parts) >= 2 && strings.HasPrefix(parts[1], "https://")) {
+			if u, err := url.Parse(parts[1]); err == nil {
+				parts[1] = u.RequestURI()
+				lines[0] = strings.Join(parts, " ")
+				return []byte(strings.Join(lines, "\r\n"))
+			}
+		}
+		return rb
+	}
+
 	// 优先检查访问地址是否在全局白名单内，如果在白名单内则跳过所有验证
 	if IsGlobalWhiteIp(c.RemoteAddr().String()) {
 		_, addr, rb, err, r := c.GetHost()
@@ -140,8 +177,17 @@ func ProcessHttp(c *conn.Conn, s *TunnelModeServer) error {
 			c.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
 			rb = nil
 		}
+		if rb != nil {
+			rb = rewriteAbsURI(rb)
+		}
+		// 隧道级目标 ACL 对白名单 IP 同样生效（ACL 是隧道自身属性，与访问者无关）
+		if !s.task.AllowsDestination(addr) {
+			logs.Warn("http proxy target %s denied by dest acl (white ip), client id %d, task id %d", addr, s.task.Client.Id, s.task.Id)
+			c.Close()
+			return errors.New("destination denied by dest acl")
+		}
 		// 白名单IP直接通过，跳过认证
-		return s.DealClient(c, s.task.Client, addr, rb, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, nil)
+		return s.DealClient(c, s.task.Client, addr, rb, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, nil, nil)
 	}
 
 	// 全局密码认证检查 (如果隧道未设置 Bypass)
@@ -160,12 +206,27 @@ func ProcessHttp(c *conn.Conn, s *TunnelModeServer) error {
 		logs.Info(err)
 		return err
 	}
-	if r.Method == "CONNECT" {
-		c.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
-		rb = nil
-	}
-	if err := s.auth(r, c, s.task.Client.Cnf.U, s.task.Client.Cnf.P); err != nil {
+	// Authenticate before establishing CONNECT tunnel (fixes auth-after-200 bug).
+	if err := s.proxyAuth(r, c, s.task.Client.Cnf.U, s.task.Client.Cnf.P); err != nil {
+		logs.Warn("http proxy auth failed, client %d, remote %s: %v", s.task.Client.Id, c.Conn.RemoteAddr(), err)
 		return err
 	}
-	return s.DealClient(c, s.task.Client, addr, rb, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, nil)
+	if r.Method == "CONNECT" {
+		if _, err := c.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
+			c.Close()
+			return err
+		}
+		rb = nil
+	}
+	if rb != nil {
+		rb = rewriteAbsURI(rb)
+	}
+	// 隧道级目标 ACL 检查（DestAclMode=0 时始终允许，向后兼容）
+	if !s.task.AllowsDestination(addr) {
+		logs.Warn("http proxy target %s denied by dest acl, client id %d, task id %d", addr, s.task.Client.Id, s.task.Id)
+		c.Close()
+		return errors.New("destination denied by dest acl")
+	}
+	logs.Info("http proxy request, method %s, host %s, client %d, remote %s", r.Method, addr, s.task.Client.Id, c.Conn.RemoteAddr())
+	return s.DealClient(c, s.task.Client, addr, rb, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, nil, nil)
 }

@@ -1,38 +1,74 @@
-<div class="row">
-    <div class="col-md-12 col-md-auto">
-        <div class="ibox float-e-margins">
-            <h3 class="ibox-title" langtag="page-clientedit"></h3>
-            <div class="ibox-content">
-                <form class="form-horizontal">
-                    <input type="hidden" name="id" value="{{.c.Id}}">
-                    <div class="form-group" id="remark">
-                        <label class="control-label font-bold" langtag="word-remark"></label>
+<div class="wrapper wrapper-content nps-form-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <a class="nps-back" href="{{.web_base_url}}/client/list"><i class="fa fa-arrow-left"></i> <span langtag="word-backtolist"></span></a>
+            <h2 langtag="page-clientedit"></h2>
+            <p langtag="info-clientpagedesc"></p>
+        </div>
+    </div>
+    <form class="form-horizontal nps-form" onsubmit="return false">
+        <input type="hidden" name="id" value="{{.c.Id}}">
+
+        <!-- 基本设置 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico"><i class="fa fa-desktop"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-basicsettings"></h4>
+                    <p langtag="info-clientbasic"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
+                    <div class="form-group nps-span-2" id="remark">
+                        <label class="control-label font-bold" langtag="word-remark" for="remarkInput"></label>
                         <div class="col-sm-10">
-                            <input class="form-control" value="{{.c.Remark}}" type="text" name="remark" placeholder=""  langtag="word-remark">
+                            <input class="form-control" id="remarkInput" value="{{.c.Remark}}" type="text" name="remark" placeholder="" langtag="word-remark">
                         </div>
                     </div>
-                {{if eq true .isAdmin}}
+                    <div class="form-group" id="expire_time">
+                        <label class="control-label font-bold" langtag="word-expiretime"></label>
+                        <div class="col-sm-10">
+                            <input class="form-control flatpickr-expire" value="{{.c.ExpireTime}}" type="text" name="expire_time" placeholder="2026-12-31 23:59:59" autocomplete="off">
+                            <span class="help-block m-b-none" langtag="info-expiretime"></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        {{if eq true .isAdmin}}
+        {{if or (eq true .allow_flow_limit) (eq true .allow_rate_limit) (eq true .allow_connection_num_limit) (eq true .allow_tunnel_num_limit)}}
+        <!-- 流量与连接限制 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-amber"><i class="fa fa-tachometer-alt"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-limitsettings"></h4>
+                    <p langtag="info-clientlimits"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
                 {{if eq true .allow_flow_limit}}
                     <div class="form-group" id="flow_limit">
                         <label class="control-label font-bold" langtag="word-flowlimit"></label>
                         <div class="col-sm-10">
                             <input class="form-control" value="{{.c.Flow.FlowLimit}}" type="text" name="flow_limit" placeholder="" langtag="info-unrestricted">
-                            <span class="help-block m-b-none" langtag="word-unit"></span>: M
+                            <span class="nps-field-hint"><span langtag="word-unit"></span>: MB</span>
                         </div>
                     </div>
                 {{end}}
                 {{if eq true .allow_rate_limit}}
-
                     <div class="form-group" id="rate_limit">
                         <label class="control-label font-bold" langtag="word-ratelimit"></label>
                         <div class="col-sm-10">
                             <input class="form-control" value="{{.c.RateLimit}}" type="text" name="rate_limit" placeholder="" langtag="info-unrestricted">
-                            <span class="help-block m-b-none" langtag="word-unit"></span>: KB/S
+                            <span class="nps-field-hint"><span langtag="word-unit"></span>: KB/S</span>
                         </div>
                     </div>
                 {{end}}
                 {{if eq true .allow_connection_num_limit}}
-
                     <div class="form-group" id="max_conn">
                         <label class="control-label font-bold" langtag="word-maxconnections"></label>
                         <div class="col-sm-10">
@@ -48,19 +84,35 @@
                         </div>
                     </div>
                 {{end}}
-                {{end}}
+                </div>
+            </div>
+        </section>
+        {{end}}
+        {{end}}
+
+        <!-- 接入认证 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-blue"><i class="fa fa-key"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-authsettings"></h4>
+                    <p langtag="info-clientauth"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
                     <div class="form-group" id="u">
                         <label class="control-label font-bold" langtag="word-basicusername"></label>
                         <div class="col-sm-10">
                             <input class="form-control" value="{{.c.Cnf.U}}" type="text" name="u" placeholder="" langtag="info-unrestricted">
-                            <span class="help-block m-b-none" langtag="info-onlyproxy"></span>
+                            <span class="nps-field-hint" langtag="info-onlyproxy"></span>
                         </div>
                     </div>
                     <div class="form-group" id="p">
                         <label class="control-label font-bold" langtag="word-basicpassword"></label>
                         <div class="col-sm-10">
                             <input class="form-control" value="{{.c.Cnf.P}}" type="text" name="p" placeholder="" langtag="info-unrestricted">
-                            <span class="help-block m-b-none" langtag="info-onlyproxy"></span>
+                            <span class="nps-field-hint" langtag="info-onlyproxy"></span>
                         </div>
                     </div>
                 {{if eq true .isAdmin}}
@@ -68,7 +120,7 @@
                         <label class="control-label font-bold" langtag="word-verifyKey"></label>
                         <div class="col-sm-10">
                             <input class="form-control" value="{{.c.VerifyKey}}" type="text" name="vkey" placeholder="" langtag="info-unrestricted">
-                            <span class="help-block m-b-none" langtag="info-autogenerated"></span>
+                            <span class="nps-field-hint" langtag="info-autogenerated"></span>
                         </div>
                     </div>
                 {{end}}
@@ -88,11 +140,26 @@
                         </div>
                     </div>
                 {{end}}
+                </div>
+            </div>
+        </section>
+
+        <!-- 传输与连接 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-violet"><i class="fa fa-exchange-alt"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-transportsettings"></h4>
+                    <p langtag="info-clienttransport"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
                     <div class="form-group" id="config_conn_allow">
                         <label class="control-label font-bold" langtag="word-connectbyconfig"></label>
                         <div class="col-sm-10">
                             <select class="form-control" name="config_conn_allow">
-                                <option {{if eq true .c.ConfigConnAllow}}selected{{end}}  value="1" langtag="word-yes"></option>
+                                <option {{if eq true .c.ConfigConnAllow}}selected{{end}} value="1" langtag="word-yes"></option>
                                 <option {{if eq false .c.ConfigConnAllow}}selected{{end}} value="0" langtag="word-no"></option>
                             </select>
                         </div>
@@ -102,11 +169,11 @@
                         <div class="col-sm-10">
                             <select class="form-control" name="compress">
                                 <option {{if eq false .c.Cnf.Compress}}selected{{end}} value="0" langtag="word-no"></option>
-                                <option {{if eq true .c.Cnf.Compress}}selected{{end}}  value="1" langtag="word-yes"></option>
+                                <option {{if eq true .c.Cnf.Compress}}selected{{end}} value="1" langtag="word-yes"></option>
                             </select>
                         </div>
                     </div>
-                    <div class="form-group" id="compress">
+                    <div class="form-group" id="crypt">
                         <label class="control-label font-bold" langtag="word-crypt"></label>
                         <div class="col-sm-10">
                             <select class="form-control" name="crypt">
@@ -115,25 +182,63 @@
                             </select>
                         </div>
                     </div>
+                </div>
+            </div>
+        </section>
 
-                    <div class="form-group" id="black_ip_list">
+        <!-- 访问控制名单 -->
+        <section class="nps-card">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-red"><i class="fa fa-shield-alt"></i></span>
+                <div class="nps-card-heading">
+                    <h4 langtag="word-accesslists"></h4>
+                    <p langtag="info-clientaccess"></p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
+                    <div class="form-group nps-span-2" id="black_ip_list">
                         <label class="control-label font-bold" langtag="word-blackiplist"></label>
                         <div class="col-sm-10">
-                            <textarea class="form-control" rows="4" type="text" name="blackiplist" placeholder="" langtag="info-suchasblackiplist">{{.BlackIpList}}</textarea>
+                            <div class="nps-access-table" data-type="ip" data-name="blackiplist"
+                                 data-rows='{{.BlackIpListJson}}'></div>
                             <span class="help-block m-b-none" langtag="info-descblackiplist"></span>
                         </div>
                     </div>
-
-                    <div class="hr-line-dashed"></div>
-                    <div class="form-group">
-                        <div class="col-sm-4 col-sm-offset-2">
-                            <button class="btn btn-success" type="button" onclick="submitform('add', '{{.web_base_url}}/client/edit', $('form').serializeArray())"> <i
-                                    class="fa fa-fw fa-lg fa-save"></i><span langtag="word-save"></span>
-                            </button>
+                    <div class="form-group nps-span-2" id="mac_list">
+                        <label class="control-label font-bold" langtag="word-macwhitelist"></label>
+                        <div class="col-sm-10">
+                            <div class="nps-access-table" data-type="mac" data-name="maclist"
+                                 data-rows='{{.MacListJson}}'></div>
+                            <span class="help-block m-b-none" langtag="info-descmacwhitelist"></span>
                         </div>
                     </div>
-                </form>
+                </div>
             </div>
+        </section>
+
+        <div class="nps-save-bar">
+            <span class="nps-dirty" data-nps-dirty-hint><i class="fa fa-circle"></i><span langtag="info-unsavedchanges"></span></span>
+            <a class="btn btn-white" href="{{.web_base_url}}/client/list"><span langtag="word-cancel"></span></a>
+            <button class="btn btn-success" type="button" onclick="submitform('edit', '{{.web_base_url}}/client/edit', $('form').serializeArray())">
+                <i class="fa fa-save"></i><span langtag="word-save"></span>
+            </button>
         </div>
-    </div>
+    </form>
 </div>
+
+<script>
+$(document).ready(function () {
+    if (typeof flatpickr !== 'undefined') {
+        flatpickr('.flatpickr-expire', {
+            enableTime: true,
+            enableSeconds: true,
+            time_24hr: true,
+            dateFormat: 'Y-m-d H:i:S',
+            allowInput: true,
+            locale: (flatpickr.l10ns && flatpickr.l10ns.zh) ? 'zh' : 'default'
+        });
+    }
+});
+</script>
+

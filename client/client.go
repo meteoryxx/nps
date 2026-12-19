@@ -32,6 +32,7 @@ type TRPClient struct {
 	cnf            *config.Config
 	disconnectTime int
 	once           sync.Once
+	closeCh        chan struct{} // closed when client is shutting down; stops ping
 }
 
 //new client
@@ -45,6 +46,7 @@ func NewRPClient(svraddr string, vKey string, bridgeConnType string, proxyUrl st
 		cnf:            cnf,
 		disconnectTime: disconnectTime,
 		once:           sync.Once{},
+		closeCh:        make(chan struct{}),
 	}
 }
 
@@ -87,6 +89,7 @@ retry:
 
 //handle main connection
 func (s *TRPClient) handleMain() {
+mainLoop:
 	for {
 		flags, err := s.signal.ReadFlag()
 		if err != nil {
@@ -94,11 +97,26 @@ func (s *TRPClient) handleMain() {
 			break
 		}
 		switch flags {
+		case common.VERIFY_MAC_EER:
+			//服务端拒绝：MAC地址不在白名单内
+			logs.Error("当前设备的MAC地址不在服务端白名单内，连接被拒绝。请联系管理员将本机MAC地址加入白名单。")
+			s.Close()
+			return
+		case common.VERIFY_MAC_OK:
+			logs.Info("MAC地址校验通过")
+		case common.REPORT_LOCAL_IP:
+			// server requests private/LAN IPs (new nps); ignore failures so main loop continues
+			localIPs := common.GetLocalIPs(s.signal.Conn)
+			if err := s.signal.WriteLenContent([]byte(localIPs)); err != nil {
+				logs.Warn("report local ip failed: %s", err.Error())
+			} else {
+				logs.Info("reported local addr: %s", localIPs)
+			}
 		case common.NEW_UDP_CONN:
 			//read server udp addr and password
 			if lAddr, err := s.signal.GetShortLenContent(); err != nil {
 				logs.Warn(err)
-				return
+				break mainLoop
 			} else if pwd, err := s.signal.GetShortLenContent(); err == nil {
 				var localAddr string
 				//The local port remains unchanged for a certain period of time
@@ -106,7 +124,7 @@ func (s *TRPClient) handleMain() {
 					tmpConn, err := common.GetLocalUdpAddr()
 					if err != nil {
 						logs.Error(err)
-						return
+						break mainLoop
 					}
 					localAddr = tmpConn.LocalAddr().String()
 				} else {
@@ -156,7 +174,10 @@ func (s *TRPClient) newUdpConn(localAddr, rAddr string, md5Password string) {
 func (s *TRPClient) newChan() {
 	tunnel, err := NewConn(s.bridgeConnType, s.vKey, s.svrAddr, common.WORK_CHAN, s.proxyUrl)
 	if err != nil {
-		logs.Error("connect to ", s.svrAddr, "error:", err)
+		// WORK_MAIN may already be up; without Close the client stays half-connected
+		// (handleMain blocks, outer reconnect loop never runs). See #115.
+		logs.Error("connect to %s error: %v, client will reconnect", s.svrAddr, err)
+		s.Close()
 		return
 	}
 	s.tunnel = nps_mux.NewMux(tunnel.Conn, s.bridgeConnType, s.disconnectTime)
@@ -219,7 +240,7 @@ func (s *TRPClient) handleChan(src net.Conn) {
 		src.Close()
 	} else {
 		logs.Trace("new %s connection with the goal of %s, remote address:%s", lk.ConnType, lk.Host, lk.RemoteAddr)
-		conn.CopyWaitGroup(src, targetConn, lk.Crypt, lk.Compress, nil, nil, false, nil, nil)
+		conn.CopyWaitGroup(src, targetConn, lk.Crypt, lk.Compress, nil, nil, false, nil, nil, nil)
 	}
 }
 
@@ -236,20 +257,22 @@ func (s *TRPClient) handleUdp(serverConn net.Conn) {
 		defer serverConn.Close()
 		b := common.BufPoolUdp.Get().([]byte)
 		defer common.BufPoolUdp.Put(b)
+		var buf bytes.Buffer
 		for {
 			n, raddr, err := local.ReadFrom(b)
 			if err != nil {
 				logs.Error("read data from remote server error", err.Error())
+				return
 			}
-			buf := bytes.Buffer{}
+			buf.Reset()
 			dgram := common.NewUDPDatagram(common.NewUDPHeader(0, 0, common.ToSocksAddr(raddr)), b[:n])
 			dgram.Write(&buf)
-			b, err := conn.GetLenBytes(buf.Bytes())
+			data, err := conn.GetLenBytes(buf.Bytes())
 			if err != nil {
 				logs.Warn("get len bytes error", err.Error())
 				continue
 			}
-			if _, err := serverConn.Write(b); err != nil {
+			if _, err := serverConn.Write(data); err != nil {
 				logs.Error("write data to remote  error", err.Error())
 				return
 			}
@@ -285,14 +308,18 @@ func (s *TRPClient) handleUdp(serverConn net.Conn) {
 // Whether the monitor channel is closed
 func (s *TRPClient) ping() {
 	s.ticker = time.NewTicker(time.Second * 5)
-loop:
+	defer s.ticker.Stop()
 	for {
 		select {
 		case <-s.ticker.C:
-			if s.tunnel != nil && s.tunnel.IsClose {
+			// tunnel still nil: newChan failed or still connecting; if Close already ran, closeCh fires.
+			// tunnel established then closed: tear down so outer loop can reconnect.
+			if s.tunnel != nil && s.tunnel.IsClose() {
 				s.Close()
-				break loop
+				return
 			}
+		case <-s.closeCh:
+			return
 		}
 	}
 }
@@ -304,13 +331,18 @@ func (s *TRPClient) Close() {
 func (s *TRPClient) closing() {
 	CloseClient = true
 	NowStatus = 0
+	// unblock ping; safe: closing runs only once via once.Do
+	if s.closeCh != nil {
+		select {
+		case <-s.closeCh:
+		default:
+			close(s.closeCh)
+		}
+	}
 	if s.tunnel != nil {
 		_ = s.tunnel.Close()
 	}
 	if s.signal != nil {
 		_ = s.signal.Close()
-	}
-	if s.ticker != nil {
-		s.ticker.Stop()
 	}
 }
