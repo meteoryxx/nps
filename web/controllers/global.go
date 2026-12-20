@@ -2,8 +2,11 @@ package controllers
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"ehang.io/nps/lib/file"
+	"ehang.io/nps/server"
 )
 
 type GlobalController struct {
@@ -28,6 +31,7 @@ func (s *GlobalController) Index() {
 	s.Data["globalWhiteIpListJson"] = accessListJson(global.WhiteIpList)
 	s.Data["globalMacListJson"] = accessListJson(global.MacList)
 	s.Data["globalPassword"] = global.GlobalPassword
+	s.Data["autoWhitelistClientIP"] = global.AutoWhitelistClientIP
 }
 
 // accessListJson 把名单序列化为 JSON 数组字符串，供模板直接嵌入 data-rows 属性
@@ -51,18 +55,30 @@ func (s *GlobalController) Save() {
 		return
 	}
 
-	t := &file.Glob{
-		// 名单参数含 JSON 结构，不能做 HTML 转义（会破坏引号），
-		// 改用 GetString 取原始值，内部由 ParseAccessList 做严格格式校验
-		BlackIpList:    ParseAccessList(s.GetString("globalBlackIpList"), AccessTypeIP),
-		WhiteIpList:    ParseAccessList(s.GetString("globalWhiteIpList"), AccessTypeIP),
-		MacList:        ParseAccessList(s.GetString("globalMacList"), AccessTypeMac),
-		GlobalPassword: s.GetString("globalPassword"),
-	}
+	// 名单参数含 JSON 结构，不能做 HTML 转义（会破坏引号），
+	// 改用 GetString 取原始值，内部由 ParseAccessList 做严格格式校验
+	blackList := ParseAccessList(s.GetString("globalBlackIpList"), AccessTypeIP)
+	whiteList := ParseAccessList(s.GetString("globalWhiteIpList"), AccessTypeIP)
+	macList := ParseAccessList(s.GetString("globalMacList"), AccessTypeMac)
+	password := s.GetString("globalPassword")
+	autoWhitelist := s.GetBoolNoErr("auto_whitelist_client_ip")
 
-	if err := file.GetDb().SaveGlobal(t); err != nil {
+	// 使用 UpdateGlobal 基于现有配置修改，保留服务地址、ID 水位等未提交到表单的字段
+	if err := file.GetDb().UpdateGlobal(func(g *file.Glob) {
+		g.BlackIpList = blackList
+		g.WhiteIpList = whiteList
+		g.MacList = macList
+		g.GlobalPassword = password
+		g.AutoWhitelistClientIP = autoWhitelist
+	}); err != nil {
 		s.AjaxErr(err.Error())
 		return
+	}
+	// 勾选后立即把当前已在线客户端的来源 IP 补加入白名单（上线时也会自动加入）
+	if autoWhitelist && server.Bridge != nil {
+		if added := server.Bridge.WhitelistOnlineClientIps(); len(added) > 0 {
+			s.auditLog("global.auto_whitelist", "global", fmt.Sprintf("自动加入 %d 个在线客户端 IP：%s", len(added), strings.Join(added, ", ")))
+		}
 	}
 	s.AjaxOk("save success")
 }

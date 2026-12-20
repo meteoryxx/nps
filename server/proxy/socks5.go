@@ -6,10 +6,12 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"time"
 
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/conn"
 	"ehang.io/nps/lib/file"
+	"ehang.io/nps/lib/proxyauth"
 	"github.com/astaxie/beego/logs"
 )
 
@@ -51,8 +53,8 @@ type Sock5ModeServer struct {
 	listener net.Listener
 }
 
-//req
-func (s *Sock5ModeServer) handleRequest(c net.Conn) {
+// req
+func (s *Sock5ModeServer) handleRequest(c net.Conn, sess *proxyauth.Session) {
 	/*
 		The SOCKS request is formed as follows:
 		+----+-----+-------+------+----------+----------+
@@ -73,10 +75,17 @@ func (s *Sock5ModeServer) handleRequest(c net.Conn) {
 
 	switch header[1] {
 	case connectMethod:
-		s.handleConnect(c)
+		s.handleConnect(c, sess)
 	case bindMethod:
 		s.handleBind(c)
 	case associateMethod:
+		// 服务端出网代理由 nps 自己 net.Dial 出网，没有可用的 UDP 中继端点
+		if isServerEgressProxy(s.task) {
+			logs.Warn("socks5 UDP ASSOCIATE is not supported on server egress proxy, task id %d, remote %s", s.task.Id, c.RemoteAddr())
+			s.sendReply(c, notAllowed)
+			c.Close()
+			return
+		}
 		s.handleUDP(c)
 	default:
 		s.sendReply(c, commandNotSupported)
@@ -84,7 +93,7 @@ func (s *Sock5ModeServer) handleRequest(c net.Conn) {
 	}
 }
 
-//reply
+// reply
 func (s *Sock5ModeServer) sendReply(c net.Conn, rep uint8) {
 	reply := []byte{
 		5,
@@ -105,8 +114,8 @@ func (s *Sock5ModeServer) sendReply(c net.Conn, rep uint8) {
 	c.Write(reply)
 }
 
-//do conn
-func (s *Sock5ModeServer) doConnect(c net.Conn, command uint8) {
+// do conn
+func (s *Sock5ModeServer) doConnect(c net.Conn, command uint8, sess *proxyauth.Session) {
 	addrType := make([]byte, 1)
 	if _, err := io.ReadFull(c, addrType); err != nil {
 		logs.Warn("read addr type error", err)
@@ -177,15 +186,27 @@ func (s *Sock5ModeServer) doConnect(c net.Conn, command uint8) {
 		c.Close()
 		return
 	}
-	s.DealClient(conn.NewConn(c), s.task.Client, addr, nil, ltype, func() {
+	// 服务端出网代理的目标防滥用检查（内网/回环/保留地址与 nps 自身端口）
+	// 域名会先解析再校验，dialAddr 才是实际拨号地址
+	dialAddr, err := egressTarget(s.task, addr)
+	if err != nil {
+		logs.Warn("socks5 target %s denied by proxy policy, task id %d: %v", addr, s.task.Id, err)
+		s.sendReply(c, notAllowed)
+		c.Close()
+		return
+	}
+	if sess != nil {
+		sess.RecordTarget(addr)
+	}
+	s.DealClient(conn.NewConn(c), s.task.Client, dialAddr, nil, ltype, func() {
 		s.sendReply(c, succeeded)
 	}, s.task.Flow, s.task.Target.LocalProxy, nil, nil)
 	return
 }
 
-//conn
-func (s *Sock5ModeServer) handleConnect(c net.Conn) {
-	s.doConnect(c, connectMethod)
+// conn
+func (s *Sock5ModeServer) handleConnect(c net.Conn, sess *proxyauth.Session) {
+	s.doConnect(c, connectMethod, sess)
 }
 
 // passive mode
@@ -344,8 +365,18 @@ func (s *Sock5ModeServer) handleUDP(c net.Conn) {
 	}
 }
 
-//new conn
+// new conn
 func (s *Sock5ModeServer) handleConn(c net.Conn) {
+	// 隧道级来源 IP 白名单（空白名单表示不限制）
+	if !allowSource(s.task, c.RemoteAddr().String()) {
+		logs.Warn("socks5 connection from %s denied by proxy ip whitelist, task id %d", c.RemoteAddr(), s.task.Id)
+		// 先读掉对端已发送的握手字节再回复并关闭，避免 RST 把 05 FF 吞掉
+		drainConn(c, 300*time.Millisecond)
+		_, _ = c.Write([]byte{5, 0xFF})
+		c.Close()
+		return
+	}
+
 	buf := make([]byte, 2)
 	if _, err := io.ReadFull(c, buf); err != nil {
 		logs.Warn("negotiation err", err)
@@ -375,6 +406,29 @@ func (s *Sock5ModeServer) handleConn(c net.Conn) {
 	needAuth := (s.task.Client.Cnf.U != "" && s.task.Client.Cnf.P != "") ||
 		(s.task.MultiAccount != nil && len(s.task.MultiAccount.AccountMap) > 0)
 
+	// 独立代理账号体系（账号/配额/到期/并发/QPS）优先于客户端级用户名密码
+	if proxyAccountsExist(s.task) {
+		if !methodOffered(methods, UserPassAuth) {
+			_, _ = c.Write([]byte{5, 0xFF})
+			c.Close()
+			logs.Warn("socks5 client %s does not support username/password auth", c.RemoteAddr())
+			return
+		}
+		if _, err := c.Write([]byte{5, UserPassAuth}); err != nil {
+			c.Close()
+			return
+		}
+		sess, err := s.authAccount(c)
+		if err != nil {
+			c.Close()
+			logs.Warn("socks5 account auth failed, task id %d, remote %s: %v", s.task.Id, c.RemoteAddr(), err)
+			return
+		}
+		// 计量连接：统计字节数，并在连接关闭时释放并发槽位
+		s.handleRequest(sess.Wrap(c), sess)
+		return
+	}
+
 	if needAuth {
 		if !methodOffered(methods, UserPassAuth) {
 			// Client cannot authenticate; reply no acceptable methods (RFC 1928).
@@ -398,7 +452,7 @@ func (s *Sock5ModeServer) handleConn(c net.Conn) {
 			return
 		}
 	}
-	s.handleRequest(c)
+	s.handleRequest(c, nil)
 }
 
 func methodOffered(methods []byte, method byte) bool {
@@ -410,42 +464,54 @@ func methodOffered(methods []byte, method byte) bool {
 	return false
 }
 
-// socks5 auth (RFC 1929 username/password)
-func (s *Sock5ModeServer) Auth(c net.Conn) error {
+// readUserPassFrame 读取 RFC 1929 用户名/密码子协商帧。
+func readUserPassFrame(c net.Conn) (user, pass string, err error) {
 	header := make([]byte, 2)
-	if _, err := io.ReadFull(c, header); err != nil {
-		return err
+	if _, err = io.ReadFull(c, header); err != nil {
+		return
 	}
 	if header[0] != userAuthVersion {
-		return errors.New("验证方式不被支持")
+		err = errors.New("验证方式不被支持")
+		return
 	}
 	userLen := int(header[1])
-	user := make([]byte, userLen)
+	ub := make([]byte, userLen)
 	if userLen > 0 {
-		if _, err := io.ReadFull(c, user); err != nil {
-			return err
+		if _, err = io.ReadFull(c, ub); err != nil {
+			return
 		}
 	}
 	plen := make([]byte, 1)
-	if _, err := io.ReadFull(c, plen); err != nil {
-		return errors.New("密码长度获取错误")
+	if _, err = io.ReadFull(c, plen); err != nil {
+		err = errors.New("密码长度获取错误")
+		return
 	}
 	passLen := int(plen[0])
-	pass := make([]byte, passLen)
+	pb := make([]byte, passLen)
 	if passLen > 0 {
-		if _, err := io.ReadFull(c, pass); err != nil {
-			return err
+		if _, err = io.ReadFull(c, pb); err != nil {
+			return
 		}
+	}
+	user, pass = string(ub), string(pb)
+	return
+}
+
+// socks5 auth (RFC 1929 username/password)，沿用客户端级用户名密码
+func (s *Sock5ModeServer) Auth(c net.Conn) error {
+	user, pass, err := readUserPassFrame(c)
+	if err != nil {
+		return err
 	}
 
 	ok := false
 	if s.task.MultiAccount != nil && len(s.task.MultiAccount.AccountMap) > 0 {
 		// multi-user auth
-		if expected, found := s.task.MultiAccount.AccountMap[string(user)]; found && string(pass) == expected {
+		if expected, found := s.task.MultiAccount.AccountMap[user]; found && pass == expected {
 			ok = true
 		}
 	} else {
-		ok = string(user) == s.task.Client.Cnf.U && string(pass) == s.task.Client.Cnf.P
+		ok = user == s.task.Client.Cnf.U && pass == s.task.Client.Cnf.P
 	}
 
 	if ok {
@@ -460,7 +526,30 @@ func (s *Sock5ModeServer) Auth(c net.Conn) error {
 	return errors.New("验证不通过")
 }
 
-//start
+// authAccount 通过独立代理账号体系认证，成功后占用并发槽位并返回会话。
+func (s *Sock5ModeServer) authAccount(c net.Conn) (*proxyauth.Session, error) {
+	user, pass, err := readUserPassFrame(c)
+	if err != nil {
+		return nil, err
+	}
+	mgr := proxyauthManager()
+	if _, err := mgr.Auth(s.task.Id, user, pass); err != nil {
+		_, _ = c.Write([]byte{userAuthVersion, authFailure})
+		return nil, err
+	}
+	sess, err := mgr.Acquire(s.task.Id, user)
+	if err != nil {
+		_, _ = c.Write([]byte{userAuthVersion, authFailure})
+		return nil, err
+	}
+	if _, err := c.Write([]byte{userAuthVersion, authSuccess}); err != nil {
+		sess.Close()
+		return nil, err
+	}
+	return sess, nil
+}
+
+// start
 func (s *Sock5ModeServer) Start() error {
 	return conn.NewTcpListenerAndProcess(s.task.ServerIp+":"+strconv.Itoa(s.task.Port), func(c net.Conn) {
 		if err := s.CheckFlowAndConnNum(s.task.Client); err != nil {
@@ -474,7 +563,7 @@ func (s *Sock5ModeServer) Start() error {
 	}, &s.listener)
 }
 
-//new
+// new
 func NewSock5ModeServer(bridge NetBridge, task *file.Tunnel) *Sock5ModeServer {
 	s := new(Sock5ModeServer)
 	s.bridge = bridge
@@ -482,7 +571,7 @@ func NewSock5ModeServer(bridge NetBridge, task *file.Tunnel) *Sock5ModeServer {
 	return s
 }
 
-//close
+// close
 func (s *Sock5ModeServer) Close() error {
 	return s.listener.Close()
 }

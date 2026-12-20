@@ -19,6 +19,7 @@ import (
 	"ehang.io/nps/lib/conn"
 	"ehang.io/nps/lib/crypt"
 	"ehang.io/nps/lib/file"
+	"ehang.io/nps/lib/notify"
 	"ehang.io/nps/lib/version"
 	"ehang.io/nps/server/connection"
 	"ehang.io/nps/server/tool"
@@ -27,7 +28,7 @@ import (
 )
 
 var ServerTlsEnable bool = false
-var ServerWsEnable bool = false // WebSocket 桥接开关（ws_bridge_port > 0 时启用）
+var ServerWsEnable bool = false  // WebSocket 桥接开关（ws_bridge_port > 0 时启用）
 var ServerWssEnable bool = false // WSS（TLS+WebSocket）桥接开关（wss_bridge_port > 0 时启用）
 // ServerMacWhiteListEnable MAC 白名单功能开关（mac_white_list_enable）。
 // 关闭时服务端不参与 MAC 流程：既不校验也不回复 MAC 标志帧，
@@ -415,9 +416,53 @@ func (s *Bridge) DelClient(id int) {
 			return
 		}
 		if c, err := file.GetDb().GetClient(id); err == nil {
+			notify.GetManager().ClientOffline(c.Id, c.Remark)
 			s.CloseClient <- c.Id
 		}
 	}
+}
+
+// autoWhitelistRemark 生成自动加入全局白名单时的备注。
+func autoWhitelistRemark(id int, remark string) string {
+	r := "客户端#" + strconv.Itoa(id)
+	if remark != "" {
+		r += " " + remark
+	}
+	return r + " 自动加入"
+}
+
+// WhitelistOnlineClientIps 在开启「客户端 IP 自动加入白名单」后，
+// 把当前在线客户端的来源 IP 补加入全局 IP 白名单，返回本次新增的 IP。
+func (s *Bridge) WhitelistOnlineClientIps() []string {
+	if s == nil {
+		return nil
+	}
+	if g := file.GetDb().GetGlobal(); g == nil || !g.AutoWhitelistClientIP {
+		return nil
+	}
+	var added []string
+	s.Client.Range(func(key, value interface{}) bool {
+		id, ok := key.(int)
+		if !ok {
+			return true
+		}
+		cl, err := file.GetDb().GetClient(id)
+		if err != nil || cl == nil {
+			return true
+		}
+		cl.RLock()
+		ip := strings.TrimSpace(cl.Addr)
+		remark := strings.TrimSpace(cl.Remark)
+		cl.RUnlock()
+		if ip == "" {
+			return true
+		}
+		if file.GetDb().AddGlobalWhiteIp(ip, autoWhitelistRemark(id, remark)) {
+			added = append(added, ip)
+		}
+		return true
+	})
+	return added
 }
 
 // getMacWhiteList 汇总生效的 MAC 白名单：客户端级白名单 + 全局白名单。
@@ -502,6 +547,19 @@ func (s *Bridge) typeDeal(typeVal string, c *conn.Conn, id int, vs string) {
 		s.requestClientLocalAddr(id, c)
 		go s.GetHealthFromClient(id, c)
 		logs.Info("clientId %d connection succeeded, address:%s ", id, c.Conn.RemoteAddr())
+		remark := ""
+		if cl, err := file.GetDb().GetClient(id); err == nil && cl != nil {
+			remark = cl.Remark
+		}
+		notify.GetManager().ClientOnline(id, remark, c.Conn.RemoteAddr().String())
+		// 开启「客户端 IP 自动加入白名单」后，上线即把客户端来源 IP 写入全局 IP 白名单（已存在则跳过）
+		if g := file.GetDb().GetGlobal(); g != nil && g.AutoWhitelistClientIP {
+			if ip := common.GetIpByAddr(c.Conn.RemoteAddr().String()); ip != "" {
+				if file.GetDb().AddGlobalWhiteIp(ip, autoWhitelistRemark(id, remark)) {
+					logs.Info("clientId %d IP %s 已自动加入全局 IP 白名单", id, ip)
+				}
+			}
+		}
 	case common.WORK_CHAN:
 		muxConn := nps_mux.NewMux(c.Conn, s.tunnelType, s.disconnectTime)
 		if v, ok := s.Client.LoadOrStore(id, NewClient(muxConn, nil, nil, vs)); ok {

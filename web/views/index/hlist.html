@@ -22,6 +22,13 @@
                             <i class="fa fa-fw fa-lg fa-plus"></i> <span langtag="word-add"></span></a>
                             <a href="#" onclick="batchDelete('{{.web_base_url}}/index/delhost');return false;" class="btn btn-danger dim">
                             <i class="fa fa-fw fa-lg fa-trash"></i> <span langtag="word-batchdelete"></span></a>
+                            <span class="btn-group" style="margin-left:8px;">
+                                <a href="#" onclick="batchHostOp('enable');return false;" class="btn btn-white dim" title="批量启用选中的主机"><i class="fa fa-play"></i> 批量启用</a>
+                                <a href="#" onclick="batchHostOp('disable');return false;" class="btn btn-white dim" title="批量停用选中的主机"><i class="fa fa-pause"></i> 批量停用</a>
+                                <a href="#" onclick="batchHostOp('bind_cert');return false;" class="btn btn-white dim" title="批量绑定托管证书"><i class="fa fa-lock"></i> 绑定证书</a>
+                                <a href="#" onclick="batchHostOp('unbind_cert');return false;" class="btn btn-white dim" title="批量解除证书绑定"><i class="fa fa-unlock"></i> 解绑证书</a>
+                                <a href="#" onclick="batchHostOp('set_target');return false;" class="btn btn-white dim" title="批量修改后端目标"><i class="fa fa-bullseye"></i> 改目标</a>
+                            </span>
                         </div>
                         <table id="taskList_table" class="table-striped table-hover"
                                data-mobile-responsive="true"></table>
@@ -195,6 +202,19 @@
                 }
             },
             {
+                field: 'cert_id',
+                title: 'HTTPS证书',
+                halign: 'center',
+                visible: true,
+                formatter: function (value, row, index) {
+                    if (row.cert_id && row.cert_id > 0) {
+                        return '<a href="{{.web_base_url}}/cert/index" target="_blank">托管 #' + row.cert_id + '</a>'
+                    }
+                    if (row.CertFilePath) return '<span class="text-muted">手动</span>'
+                    return '<span class="text-muted">-</span>'
+                }
+            },
+            {
                 field: 'Target',//域值
                 title: '<span langtag="word-target"></span>',//标题
                 halign: 'center',
@@ -243,6 +263,17 @@
                 }
             },
             {
+                field: 'IsClose',
+                title: '状态',
+                align: 'center',
+                halign: 'center',
+                visible: true,
+                formatter: function (value, row, index) {
+                    if (row.IsClose) return '<span class="nps-badge nps-badge-offline">已停用</span>';
+                    return '<span class="nps-badge nps-badge-online">启用中</span>';
+                }
+            },
+            {
                 field: 'option',//域值
                 title: '<span langtag="word-option"></span>',//内容
                 align: 'center',
@@ -253,10 +284,54 @@
                     btn_group += "<a onclick=\"submitform('delete', '{{.web_base_url}}/index/delhost', {'id':" + row.Id
                     btn_group += '})" class="btn btn-outline btn-danger"><i class="fa fa-trash"></i></a>'
                     btn_group += '<a href="{{.web_base_url}}/index/edithost?id=' + row.Id
-                    btn_group += '" class="btn btn-outline btn-success"><i class="fa fa-edit"></i></a></div>'
+                    btn_group += '" class="btn btn-outline btn-success"><i class="fa fa-edit"></i></a>'
+                    btn_group += '<a href="javascript:void(0);" onclick="copyHost(' + row.Id + ', \'' + row.Host + '\')" title="复制到新域名" class="btn btn-outline btn-primary"><i class="fa fa-copy"></i></a></div>'
                     return btn_group
                 }
             }
         ]
     });
+
+    // 批量操作主机（启用/停用/绑定证书/解绑证书/改目标）
+    function batchHostOp(action) {
+        var sel = $('#table').bootstrapTable('getSelections');
+        if (!sel || !sel.length) { toastr.warning('请先勾选要操作的主机'); return; }
+        var ids = sel.map(function (r) { return r.Id; }).join(',');
+        var data = { action: action, ids: ids };
+        if (action === 'bind_cert') {
+            var cid = prompt('输入要绑定的托管证书 ID（可在「证书管理」页查看）：');
+            if (!cid) return;
+            data.cert_id = $.trim(cid);
+        } else if (action === 'set_target') {
+            var t = prompt('输入新的后端目标（例如 127.0.0.1:8080，多个目标用英文分号分隔）：');
+            if (!t) return;
+            data.target = $.trim(t);
+        } else if (!confirm('确定对选中的 ' + sel.length + ' 条主机执行该操作吗？')) {
+            return;
+        }
+        $.ajax({ type: 'POST', url: '{{.web_base_url}}/index/batchhost', data: data, dataType: 'json' })
+            .done(function (res) {
+                if (res && res.status === 1) {
+                    toastr.success(res.msg || '操作完成');
+                    $('#table').bootstrapTable('refresh');
+                } else {
+                    toastr.error((res && res.msg) || '操作失败');
+                }
+            }).fail(function () { toastr.error('请求失败，请检查网络'); });
+    }
+
+    // 复制主机到新域名
+    function copyHost(id, host) {
+        var nh = prompt('将主机 #' + id + '（' + host + '）复制到新域名：', '');
+        if (!nh) return;
+        $.ajax({ type: 'POST', url: '{{.web_base_url}}/index/copyhost', data: { id: id, host: $.trim(nh) }, dataType: 'json' })
+            .done(function (res) {
+                if (res && res.status === 1) {
+                    toastr.success(res.msg || '复制成功');
+                    $('#table').bootstrapTable('refresh');
+                } else {
+                    toastr.error((res && res.msg) || '复制失败');
+                }
+            }).fail(function () { toastr.error('请求失败，请检查网络'); });
+    }
 </script>

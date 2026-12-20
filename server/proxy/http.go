@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -13,13 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"ehang.io/nps/bridge"
 	"ehang.io/nps/lib/cache"
+	"ehang.io/nps/lib/certmgr"
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/conn"
 	"ehang.io/nps/lib/file"
-	"ehang.io/nps/lib/goroutine"
 	"ehang.io/nps/server/connection"
 	"ehang.io/nps/web"
 	"github.com/astaxie/beego"
@@ -106,11 +108,20 @@ func (s *httpServer) Close() error {
 }
 
 func (s *httpServer) handleTunneling(w http.ResponseWriter, r *http.Request) {
+	// ACME HTTP-01 验证请求：直接由证书管理器响应，不转发给后端
+	if certmgr.HandleHTTPChallenge(w, r) {
+		return
+	}
 	var host *file.Host
 	var err error
 	host, err = file.GetDb().GetInfoByHost(r.Host, r)
 	if err != nil {
 		logs.Debug("the url %s %s %s can't be parsed!", r.URL.Scheme, r.Host, r.RequestURI)
+		return
+	}
+
+	// 主机级访问控制：IP 黑白名单、UA、Referer、限速
+	if !checkHostGuard(w, r, host) {
 		return
 	}
 
@@ -170,7 +181,7 @@ func (s *httpServer) handleTunneling(w http.ResponseWriter, r *http.Request) {
 
 	if r.Header.Get("Upgrade") != "" {
 		rProxy := NewHttpReverseProxy(s)
-		rProxy.ServeHTTP(w, r)
+		rProxy.ServeHTTP(&secHeaderWriter{ResponseWriter: w, host: host}, r)
 	} else {
 		hijacker, ok := w.(http.Hijacker)
 		if !ok {
@@ -197,10 +208,14 @@ func (s *httpServer) handleHttp(c *conn.Conn, r *http.Request) {
 		targetAddr string
 		lenConn    *conn.LenConn
 		isReset    bool
-		wg         sync.WaitGroup
 		remoteAddr string
+		respCh     chan respJob
+		pumpCancel context.CancelFunc
 	)
 	defer func() {
+		if pumpCancel != nil {
+			pumpCancel()
+		}
 		if connClient != nil {
 			connClient.Close()
 		} else {
@@ -274,42 +289,22 @@ reset:
 
 	lk = conn.NewLink("http", targetAddr, host.Client.Cnf.Crypt, host.Client.Cnf.Compress, r.RemoteAddr, host.Target.LocalProxy)
 	if target, err = s.bridge.SendLinkInfo(host.Client.Id, lk, nil); err != nil {
+		host.Target.MarkFailure(targetAddr)
 		logs.Notice("connect to target %s error %s", lk.Host, err)
 		return
 	}
+	host.Target.MarkSuccess(targetAddr)
 	connClient = conn.GetConn(target, lk.Crypt, lk.Compress, host.Client.Rate, true)
 
-	//read from inc-client
-	go func() {
-		wg.Add(1)
-		isReset = false
-		defer connClient.Close()
-		defer func() {
-			wg.Done()
-			if !isReset {
-				c.Close()
-			}
-		}()
-
-		err1 := goroutine.CopyBuffer(c, connClient, host.Client.Flow, s.task, host, "")
-		if err1 != nil {
-			return
-		}
-
-		resp, err := http.ReadResponse(bufio.NewReader(connClient), r)
-		if err != nil || resp == nil || r == nil {
-			// if there got broken pipe, http.ReadResponse will get a nil
-			//break
-			return
-		} else {
-			lenConn := conn.NewLenConn(c)
-			if err := resp.Write(lenConn); err != nil {
-				logs.Error(err)
-				//break
-				return
-			}
-		}
-	}()
+	// 响应泵：按请求顺序读取上游响应、注入安全响应头、写回客户端并记录访问统计
+	if pumpCancel != nil {
+		pumpCancel()
+	}
+	pumpCtx, cancelPump := context.WithCancel(context.Background())
+	pumpCancel = cancelPump
+	respCh = make(chan respJob, 128)
+	pumpCh, pumpStop, pumpCC := respCh, pumpCtx.Done(), connClient
+	go runResponsePump(c, pumpCh, pumpStop, pumpCC, s.task)
 
 	for {
 		//if the cache start and the request is in the cache list, return the cache
@@ -354,6 +349,7 @@ reset:
 		}
 		host.Client.Flow.Add(int64(lenConn.Len), int64(lenConn.Len))
 		host.Flow.Add(int64(lenConn.Len), int64(lenConn.Len))
+		respCh <- respJob{method: r.Method, start: time.Now(), host: host, ip: ipFromAddr(c.RemoteAddr().String()), reqLen: int64(lenConn.Len)}
 
 	readReq:
 		//read req from connection
@@ -371,11 +367,21 @@ reset:
 		} else if host != hostTmp {
 			host = hostTmp
 			isReset = true
+			if pumpCancel != nil {
+				pumpCancel()
+			}
 			connClient.Close()
 			goto reset
 		}
+		// keep-alive 后续请求同样执行主机级访问控制（IP/UA/Referer/限速）
+		peerIP := ipFromAddr(c.RemoteAddr().String())
+		if d := evaluateGuard(host, r, peerIP); !d.Allow {
+			_, _ = io.Copy(io.Discard, r.Body)
+			r.Body.Close()
+			respCh <- respJob{local: true, status: d.Status, reason: d.Reason, method: r.Method, start: time.Now(), host: host, ip: peerIP}
+			goto readReq
+		}
 	}
-	wg.Wait()
 }
 
 func resetReqMethod(method string) string {
@@ -400,7 +406,7 @@ func (s *httpServer) NewServer(port int, scheme string) *http.Server {
 	}
 }
 
-func (s *httpServer) NewServerWithTls(port int, scheme string, l net.Listener, certFile string, keyFile string) error {
+func (s *httpServer) NewServerWithTls(port int, scheme string, l net.Listener, certFile string, keyFile string, h2 bool) error {
 
 	if certFile == "" || keyFile == "" {
 		logs.Error("证书文件为空")
@@ -410,6 +416,11 @@ func (s *httpServer) NewServerWithTls(port int, scheme string, l net.Listener, c
 	var keyFileByte = []byte(keyFile)
 
 	config := &tls.Config{}
+	if h2 {
+		config.NextProtos = []string{"h2", "http/1.1"}
+	} else {
+		config.NextProtos = []string{"http/1.1"}
+	}
 	config.Certificates = make([]tls.Certificate, 1)
 
 	var err error
@@ -422,11 +433,17 @@ func (s *httpServer) NewServerWithTls(port int, scheme string, l net.Listener, c
 		Addr: ":" + strconv.Itoa(port),
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.URL.Scheme = scheme
+			if r.ProtoMajor >= 2 {
+				s.handleHTTP2(w, r)
+				return
+			}
 			s.handleTunneling(w, r)
 		}),
-		// Disable HTTP/2.
-		TLSNextProto: make(map[string]func(*http.Server, *tls.Conn, http.Handler)),
-		TLSConfig:    config,
+		TLSConfig: config,
+	}
+	if !h2 {
+		// 未开启 HTTP/2 的主机保持原有行为（仅 HTTP/1.1）
+		s2.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler))
 	}
 
 	return s2.ServeTLS(l, "", "")

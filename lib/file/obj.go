@@ -161,9 +161,11 @@ type Tunnel struct {
 	Target       *Target
 	MultiAccount *MultiAccount
 	Health
-	BypassGlobalPassword bool `json:"bypass_global_password"` // 是否绕过全局密码验证
-	DestAclMode          int  `json:"dest_acl_mode"`          // 目标地址 ACL 模式：0=关闭 1=白名单 2=黑名单
-	DestAcl              string `json:"dest_acl"`             // 目标地址 ACL 条目（每行一个，支持 IP/CIDR/域名/通配符）
+	BypassGlobalPassword bool   `json:"bypass_global_password"` // 是否绕过全局密码验证
+	DestAclMode          int    `json:"dest_acl_mode"`          // 目标地址 ACL 模式：0=关闭 1=白名单 2=黑名单
+	DestAcl              string `json:"dest_acl"`               // 目标地址 ACL 条目（每行一个，支持 IP/CIDR/域名/通配符）
+	ProxyIPWhitelist     string `json:"proxy_ip_whitelist"`     // 代理来源 IP 白名单（每行一个 IP/CIDR，空=不限制）
+	ProxyAllowPrivate    bool   `json:"proxy_allow_private"`    // 服务端出网代理是否允许访问内网/回环地址
 	destAclCache         *destAclCache
 	sync.RWMutex
 }
@@ -219,20 +221,31 @@ type Health struct {
 }
 
 type Host struct {
-	Id                   int
-	Host                 string //host
-	HeaderChange         string //header change
-	HostChange           string //host change
-	Location             string //url router
-	Remark               string //remark
-	Scheme               string //http https all
-	CertFilePath         string
-	KeyFilePath          string
-	NoStore              bool
-	IsClose              bool
-	AutoHttps            bool   // 自动https
-	PathRewrite          string `json:"path_rewrite"`          // 路径重写：将 Location 前缀替换为该值
-	RedirectURL          string `json:"redirect_url"`          // 307 重定向目标，支持 {host} {path} 变量
+	Id           int
+	Host         string //host
+	HeaderChange string //header change
+	HostChange   string //host change
+	Location     string //url router
+	Remark       string //remark
+	Scheme       string //http https all
+	CertId       int    `json:"cert_id"` // 绑定的托管证书ID（0=使用下方手动证书/客户端证书）
+	CertFilePath string
+	KeyFilePath  string
+	NoStore      bool
+	IsClose      bool
+	AutoHttps    bool   // 自动https
+	PathRewrite  string `json:"path_rewrite"` // 路径重写：将 Location 前缀替换为该值
+	RedirectURL  string `json:"redirect_url"` // 307 重定向目标，支持 {host} {path} 变量
+	// 安全响应头（多行 "Name: Value"）
+	SecurityHeaders string `json:"security_headers"`
+	// 主机级访问控制
+	IPACLMode            int    `json:"ip_acl_mode"`       // 0=关闭 1=白名单 2=黑名单
+	IPACL                string `json:"ip_acl"`            // 每行一个 IP/CIDR
+	DenyUA               string `json:"deny_ua"`           // 每行一个正则，命中则拒绝
+	RefererWhitelist     string `json:"referer_whitelist"` // 每行一个主机通配符或 re: 正则
+	RefererCheckEmpty    bool   `json:"referer_check_empty"`
+	RateLimitQPS         int    `json:"rate_limit_qps"` // 每 IP 每秒请求数上限，0=不限
+	EnableHTTP2          bool   `json:"enable_http2"`   // HTTPS 监听启用 HTTP/2 + gRPC
 	Flow                 *Flow
 	Client               *Client
 	Target               *Target //目标
@@ -246,7 +259,45 @@ type Target struct {
 	TargetStr  string
 	TargetArr  []string
 	LocalProxy bool
+	failUntil  map[string]time.Time // 被动健康检查：目标失败后的冷却截止时间
 	sync.RWMutex
+}
+
+// MarkFailure 标记某个后端目标连接失败，冷却期（30 秒）内优先选择其他目标。
+func (s *Target) MarkFailure(addr string) {
+	if addr == "" {
+		return
+	}
+	s.Lock()
+	if s.failUntil == nil {
+		s.failUntil = make(map[string]time.Time)
+	}
+	s.failUntil[addr] = time.Now().Add(30 * time.Second)
+	s.Unlock()
+}
+
+// MarkSuccess 标记目标连接成功，清除失败冷却。
+func (s *Target) MarkSuccess(addr string) {
+	if addr == "" {
+		return
+	}
+	s.Lock()
+	delete(s.failUntil, addr)
+	s.Unlock()
+}
+
+// FailureSnapshot 返回当前处于冷却期的目标（用于诊断展示）。
+func (s *Target) FailureSnapshot() []string {
+	s.Lock()
+	defer s.Unlock()
+	now := time.Now()
+	var out []string
+	for addr, until := range s.failUntil {
+		if until.After(now) {
+			out = append(out, addr)
+		}
+	}
+	return out
 }
 
 type MultiAccount struct {
@@ -255,25 +306,40 @@ type MultiAccount struct {
 
 func (s *Target) GetRandomTarget() (string, error) {
 	s.Lock()
+	defer s.Unlock()
 	if s.TargetArr == nil {
 		arr := strings.Split(s.TargetStr, "\n")
 		s.TargetArr = make([]string, 0, len(arr))
 		for _, v := range arr {
-			v = strings.TrimRight(v, "\r")
+			v = strings.TrimSpace(strings.TrimRight(v, "\r"))
 			if v != "" {
 				s.TargetArr = append(s.TargetArr, v)
 			}
 		}
 	}
-	if len(s.TargetArr) == 0 {
-		s.Unlock()
+	n := len(s.TargetArr)
+	if n == 0 {
 		return "", errors.New("all inward-bending targets are offline")
 	}
-	if s.nowIndex >= len(s.TargetArr)-1 {
+	now := time.Now()
+	// 优先在未处于故障冷却期的目标之间轮询
+	for i := 0; i < n; i++ {
+		if s.nowIndex >= n-1 {
+			s.nowIndex = -1
+		}
+		s.nowIndex++
+		addr := s.TargetArr[s.nowIndex]
+		if len(s.failUntil) > 0 {
+			if until, ok := s.failUntil[addr]; ok && until.After(now) {
+				continue
+			}
+		}
+		return addr, nil
+	}
+	// 全部处于冷却期：退回到轮询，避免服务完全不可用
+	if s.nowIndex >= n-1 {
 		s.nowIndex = -1
 	}
 	s.nowIndex++
-	addr := s.TargetArr[s.nowIndex]
-	s.Unlock()
-	return addr, nil
+	return s.TargetArr[s.nowIndex], nil
 }

@@ -1,0 +1,602 @@
+<!-- 代理账号统一管理：汇总 socks5 / httpProxy / mixProxy 隧道的账号（长期 / 短期） -->
+<style>
+.pa-page .y-table { width:100%; border-collapse:collapse; font-size:13px; }
+.pa-page .y-table th { text-align:left; color:#6b7280; font-weight:600; padding:8px; border-bottom:1px solid #eef1f5; white-space:nowrap; }
+.pa-page .y-table td { padding:8px; border-bottom:1px solid #f3f5f8; vertical-align:top; color:#1F2933; word-break:break-all; }
+.pa-page .y-sub { font-size:12px; color:#6b7280; margin-top:3px; word-break:break-all; }
+.pa-page .y-empty { text-align:center; color:#9ca3af; padding:20px 10px; }
+.pa-page .y-tag { display:inline-block; padding:1px 8px; border-radius:9px; font-size:12px; }
+.pa-page .y-tag.ok { background:#e8f6ef; color:#2E9E6B; }
+.pa-page .y-tag.warn { background:#fdf3e3; color:#b9770e; }
+.pa-page .y-tag.fail { background:#fdecea; color:#c0392b; }
+.pa-page .pa-filters { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px; }
+.pa-page .pa-filters label { display:block; font-size:12px; color:#6b7280; margin:0 0 4px; }
+.pa-page .pa-form { display:none; margin:12px 0; padding:14px; background:#f7f9fc; border-radius:8px; }
+.pa-page .pa-form-row { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; margin-bottom:10px; }
+.pa-page .pa-form-row label { display:block; font-size:12px; color:#6b7280; margin:0 0 4px; }
+.pa-page .pa-cred { display:none; margin:12px 0; background:#f0f7ff; border-radius:8px; padding:12px 14px; font-size:13px; word-break:break-all; }
+.pa-page .pa-cred code { color:#1F2933; font-weight:600; }
+.pa-page .pa-cred-title { font-weight:600; color:#2F6FD0; margin-bottom:6px; }
+.pa-page .pa-op { display:flex; gap:6px; flex-wrap:wrap; }
+.pa-page .pa-op .btn { padding:2px 8px; font-size:12px; line-height:1.6; }
+.pa-page .pa-quick { display:inline-flex; gap:6px; margin-left:8px; vertical-align:middle; }
+.pa-page .pa-note { font-size:12px; color:#6b7280; margin-top:6px; }
+</style>
+<div class="wrapper wrapper-content pa-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <h2><i class="fa fa-user-shield"></i> 代理账号</h2>
+            <p>统一管理 socks5 / httpProxy / mixProxy 隧道的代理账号。账号分<b>长期</b>（不设到期时间，长期有效）与<b>短期</b>（必须设置到期时间，到期后认证自动失效）。密码只保存 salt + 哈希，页面不回显；新建或重置密码后只显示一次。</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" type="button" id="pa_create_btn" onclick="openCreate()"><i class="fa fa-plus"></i> 新增账号</button>
+            <button class="btn btn-white" type="button" onclick="loadAccounts()"><i class="fa fa-refresh"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-users"></i></span>
+            <div class="nps-card-heading">
+                <h4>账号总览</h4>
+                <p>账号仍绑定所属隧道（编辑时不可跨隧道移动）；新增、停用、删除立即生效，无需重启隧道。已到期的短期账号仍可停用或删除。</p>
+            </div>
+            <div class="nps-card-meta" id="pa_summary"></div>
+        </div>
+        <div class="nps-card-body">
+            <div class="pa-filters">
+                <div>
+                    <label for="pa_filter_tunnel">所属隧道</label>
+                    <select class="form-control" id="pa_filter_tunnel" style="min-width:200px;"><option value="">全部隧道</option></select>
+                </div>
+                <div>
+                    <label for="pa_filter_term">期限</label>
+                    <select class="form-control" id="pa_filter_term" style="min-width:120px;">
+                        <option value="">全部</option>
+                        <option value="long">长期</option>
+                        <option value="short">短期</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="pa_filter_state">状态</label>
+                    <select class="form-control" id="pa_filter_state" style="min-width:120px;">
+                        <option value="">全部</option>
+                        <option value="enabled">启用中</option>
+                        <option value="disabled">已停用</option>
+                        <option value="expired">已到期</option>
+                    </select>
+                </div>
+                <div style="flex:1;min-width:180px;">
+                    <label for="pa_filter_kw">关键字（账号 / 备注 / 隧道备注）</label>
+                    <input class="form-control" type="text" id="pa_filter_kw" placeholder="输入后即时筛选">
+                </div>
+                <div>
+                    <button class="btn btn-white" type="button" onclick="resetFilters()"><i class="fa fa-filter"></i> 重置筛选</button>
+                </div>
+            </div>
+
+            <div class="pa-note" id="pa_no_tunnel" style="display:none;color:#b9770e;">当前没有 socks5 / httpProxy / mixProxy 隧道，请先到「SOCKS 代理 / HTTP 代理」页面创建隧道，再回来添加账号。</div>
+
+            <div class="pa-cred" id="pa_cred_box"></div>
+
+            <div class="pa-form" id="pa_form_box">
+                <input type="hidden" id="pa_id">
+                <div style="font-weight:600;margin-bottom:10px;"><i class="fa fa-pen"></i> <span id="pa_form_title">新增代理账号</span></div>
+                <div class="pa-form-row">
+                    <div style="min-width:260px;">
+                        <label for="pa_tunnel">所属隧道</label>
+                        <select class="form-control" id="pa_tunnel"></select>
+                    </div>
+                    <div>
+                        <label for="pa_username">账号名</label>
+                        <input class="form-control" type="text" id="pa_username" maxlength="64" placeholder="例如：team-a" style="max-width:200px;">
+                    </div>
+                    <div>
+                        <label for="pa_password">密码</label>
+                        <input class="form-control" type="text" id="pa_password" placeholder="必填" style="max-width:220px;">
+                    </div>
+                    <div>
+                        <label for="pa_term">期限</label>
+                        <select class="form-control" id="pa_term" style="max-width:150px;">
+                            <option value="long">长期（不到期）</option>
+                            <option value="short">短期（需到期时间）</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="pa-form-row" id="pa_expire_box" style="display:none;">
+                    <div>
+                        <label for="pa_expire">到期时间（本地时间，到期后认证自动失效）</label>
+                        <input class="form-control" type="datetime-local" id="pa_expire" style="max-width:230px;">
+                    </div>
+                    <div class="pa-quick">
+                        <button class="btn btn-white btn-sm" type="button" onclick="setExpireDays(1)">1 天</button>
+                        <button class="btn btn-white btn-sm" type="button" onclick="setExpireDays(7)">7 天</button>
+                        <button class="btn btn-white btn-sm" type="button" onclick="setExpireDays(30)">30 天</button>
+                    </div>
+                </div>
+                <div class="pa-form-row">
+                    <div>
+                        <label for="pa_flow">流量配额（MB，0 = 不限）</label>
+                        <input class="form-control" type="number" min="0" step="0.01" id="pa_flow" value="0" style="max-width:160px;">
+                    </div>
+                    <div>
+                        <label for="pa_max_conn">并发连接上限（0 = 不限）</label>
+                        <input class="form-control" type="number" min="0" step="1" id="pa_max_conn" value="0" style="max-width:160px;">
+                    </div>
+                    <div>
+                        <label for="pa_qps">每秒新建连接上限（0 = 不限）</label>
+                        <input class="form-control" type="number" min="0" step="1" id="pa_qps" value="0" style="max-width:180px;">
+                    </div>
+                    <div style="flex:1;min-width:200px;">
+                        <label for="pa_remark">备注</label>
+                        <input class="form-control" type="text" id="pa_remark" maxlength="120" placeholder="用途说明，例如：给外包团队临时使用">
+                    </div>
+                </div>
+                <div class="pa-form-row">
+                    <div style="min-width:160px;">
+                        <label for="pa_enabled">启用状态</label>
+                        <select class="form-control" id="pa_enabled" style="max-width:140px;">
+                            <option value="true">启用</option>
+                            <option value="false">停用</option>
+                        </select>
+                    </div>
+                    <div>
+                        <button class="btn btn-primary" type="button" id="pa_save_btn" onclick="saveAccount()"><i class="fa fa-save"></i> 保存</button>
+                        <button class="btn btn-white" type="button" onclick="closeForm()">取消</button>
+                    </div>
+                </div>
+                <div class="pa-note" id="pa_term_hint"></div>
+                <div class="pa-note">编辑时所属隧道不可修改；密码留空表示沿用原密码，填写即重置密码（重置后会显示一次新密码）。</div>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table class="y-table">
+                    <thead>
+                    <tr>
+                        <th style="width:52px;">ID</th>
+                        <th style="width:150px;">账号</th>
+                        <th style="width:230px;">所属隧道</th>
+                        <th style="width:80px;">期限</th>
+                        <th style="width:170px;">到期时间</th>
+                        <th style="width:110px;">状态</th>
+                        <th style="width:180px;">配额</th>
+                        <th style="width:220px;">用量</th>
+                        <th style="width:170px;">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="pa_tbody"><tr><td colspan="9" class="y-empty">正在加载…</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+var PA_BASE = "{{.web_base_url}}/proxyaccount";
+var paAccounts = [];
+var paTunnels = [];
+var paNow = 0;
+var paFlowTouched = true;
+var paOrigFlow = 0;
+var paExpireTouched = true;
+var paOrigExpire = 0;
+
+function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+
+function fmtTime(unix) {
+    if (!unix) return "-";
+    var d = new Date(unix * 1000);
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+}
+
+function toLocalInput(unix) {
+    if (!unix) return "";
+    var d = new Date(unix * 1000);
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+
+function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return "0 B";
+    var units = ["B", "KB", "MB", "GB", "TB"];
+    var i = 0;
+    while (n >= 1024 && i < units.length - 1) { n = n / 1024; i++; }
+    return (i === 0 ? n : n.toFixed(2)) + " " + units[i];
+}
+
+function humanLeft(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    var d = Math.floor(sec / 86400);
+    var h = Math.floor((sec % 86400) / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return d + " 天 " + h + " 小时";
+    if (h > 0) return h + " 小时 " + m + " 分";
+    return m + " 分钟";
+}
+
+function modeLabel(mode) {
+    if (mode === "socks5") return "SOCKS5";
+    if (mode === "httpProxy") return "HTTP 代理";
+    if (mode === "mixProxy") return "混合代理";
+    return mode || "-";
+}
+
+function termOf(a) {
+    if (a.term === "short" || a.term === "long") return a.term;
+    return a.expire_at > 0 ? "short" : "long";
+}
+
+function findAccount(id) {
+    for (var i = 0; i < paAccounts.length; i++) {
+        if (paAccounts[i].id === id) return paAccounts[i];
+    }
+    return null;
+}
+
+function tunnelOptionText(t) {
+    return "#" + t.id + " " + modeLabel(t.mode) + " · 端口 " + t.port + (t.remark ? " · " + t.remark : "");
+}
+function fillTunnelOptions() {
+    var cur = $("#pa_filter_tunnel").val() || "";
+    var html = '<option value="">全部隧道</option>';
+    paTunnels.forEach(function (t) {
+        html += '<option value="' + t.id + '">' + esc(tunnelOptionText(t)) + "</option>";
+    });
+    $("#pa_filter_tunnel").html(html);
+    if (cur) $("#pa_filter_tunnel").val(cur);
+
+    var fcur = $("#pa_tunnel").val() || "";
+    var fhtml = "";
+    paTunnels.forEach(function (t) {
+        fhtml += '<option value="' + t.id + '">' + esc(tunnelOptionText(t)) + "</option>";
+    });
+    if (!fhtml) fhtml = '<option value="">（没有可用的代理隧道）</option>';
+    $("#pa_tunnel").html(fhtml);
+    if (fcur) $("#pa_tunnel").val(fcur);
+
+    $("#pa_create_btn").prop("disabled", paTunnels.length === 0);
+    $("#pa_no_tunnel").toggle(paTunnels.length === 0);
+}
+
+function renderSummary() {
+    var total = paAccounts.length, longN = 0, shortN = 0, expN = 0, disN = 0;
+    paAccounts.forEach(function (a) {
+        if (termOf(a) === "short") shortN++; else longN++;
+        if (a.expired) expN++;
+        if (!a.enabled) disN++;
+    });
+    $("#pa_summary").html(
+        '<span class="y-tag ok">账号 ' + total + "</span> " +
+        '<span class="y-tag ok">长期 ' + longN + "</span> " +
+        '<span class="y-tag warn">短期 ' + shortN + "</span> " +
+        '<span class="y-tag fail">已到期 ' + expN + "</span> " +
+        '<span class="y-tag warn">已停用 ' + disN + "</span> " +
+        '<span class="y-tag ok">代理隧道 ' + paTunnels.length + "</span>");
+}
+
+function filteredAccounts() {
+    var tid = $("#pa_filter_tunnel").val() || "";
+    var term = $("#pa_filter_term").val() || "";
+    var st = $("#pa_filter_state").val() || "";
+    var kw = $.trim($("#pa_filter_kw").val() || "").toLowerCase();
+    return paAccounts.filter(function (a) {
+        if (tid !== "" && String(a.tunnel_id) !== tid) return false;
+        if (term !== "" && termOf(a) !== term) return false;
+        if (st === "enabled" && !(a.enabled && !a.expired)) return false;
+        if (st === "disabled" && a.enabled) return false;
+        if (st === "expired" && !a.expired) return false;
+        if (kw) {
+            var t = a.tunnel || {};
+            var hay = (a.username + " " + (a.remark || "") + " " + (t.remark || "")).toLowerCase();
+            if (hay.indexOf(kw) < 0) return false;
+        }
+        return true;
+    });
+}
+
+function tunnelCell(a) {
+    var t = a.tunnel || {};
+    if (!t.exists) {
+        return '<span class="y-tag fail">隧道已删除</span><div class="y-sub">隧道 #' + a.tunnel_id + " 不存在，该账号不会被任何隧道使用</div>";
+    }
+    return "<b>#" + t.id + " " + esc(modeLabel(t.mode)) + "</b>" +
+        '<div class="y-sub">端口 ' + t.port + (t.remark ? " · " + esc(t.remark) : "") + "</div>" +
+        '<div class="y-sub">' + (t.is_server_egress ? "服务端出网" : "客户端 #" + t.client_id) + " · " + (t.run_status ? "运行中" : "未运行") + "</div>";
+}
+
+function termCell(a) {
+    if (termOf(a) === "short") {
+        return '<span class="y-tag ' + (a.expired ? "fail" : "warn") + '">短期</span>';
+    }
+    return '<span class="y-tag ok">长期</span>';
+}
+
+function expireCell(a) {
+    if (termOf(a) !== "short" || !a.expire_at) {
+        return '<span class="y-sub" style="margin:0">长期有效</span>';
+    }
+    var left = a.expire_at - paNow;
+    var txt = left > 0 ? "剩余 " + humanLeft(left) : "已过期 " + humanLeft(-left);
+    return fmtTime(a.expire_at) + '<div class="y-sub">' + txt + "</div>";
+}
+
+function stateCell(a) {
+    if (a.expired) return '<span class="y-tag fail">已到期</span><div class="y-sub">认证自动拒绝</div>';
+    if (!a.enabled) return '<span class="y-tag warn">已停用</span>';
+    return '<span class="y-tag ok">启用中</span>';
+}
+
+function quotaCell(a) {
+    return "流量：" + (a.flow_limit > 0 ? fmtBytes(a.flow_limit) : "不限") +
+        '<div class="y-sub">并发：' + (a.max_conn > 0 ? a.max_conn : "不限") + " · QPS：" + (a.qps > 0 ? a.qps : "不限") + "</div>";
+}
+
+function usageCell(a) {
+    return "入 " + fmtBytes(a.flow_in) + " / 出 " + fmtBytes(a.flow_out) +
+        '<div class="y-sub">当前连接 ' + a.now_conn + " · 累计 " + a.total_conn + " · 拒绝 " + a.rejected + "</div>";
+}
+
+function opsCell(a) {
+    return '<div class="pa-op">' +
+        '<button class="btn btn-white" type="button" onclick="openEdit(' + a.id + ')">编辑</button>' +
+        '<button class="btn btn-white" type="button" onclick="toggleAccount(' + a.id + "," + (a.enabled ? "false" : "true") + ')">' + (a.enabled ? "停用" : "启用") + "</button>" +
+        '<button class="btn btn-danger" type="button" onclick="deleteAccount(' + a.id + ')">删除</button>' +
+        "</div>";
+}
+
+function renderTable() {
+    var rows = filteredAccounts();
+    if (!rows.length) {
+        var tip = paAccounts.length ? "没有符合筛选条件的账号" : "还没有代理账号，点击右上角「新增账号」创建";
+        $("#pa_tbody").html('<tr><td colspan="9" class="y-empty">' + tip + "</td></tr>");
+        return;
+    }
+    var html = "";
+    rows.forEach(function (a) {
+        html += "<tr>" +
+            "<td>" + a.id + "</td>" +
+            "<td><b>" + esc(a.username) + "</b>" + (a.remark ? '<div class="y-sub">' + esc(a.remark) + "</div>" : "") + "</td>" +
+            "<td>" + tunnelCell(a) + "</td>" +
+            "<td>" + termCell(a) + "</td>" +
+            "<td>" + expireCell(a) + "</td>" +
+            "<td>" + stateCell(a) + "</td>" +
+            "<td>" + quotaCell(a) + "</td>" +
+            "<td>" + usageCell(a) + "</td>" +
+            "<td>" + opsCell(a) + "</td>" +
+            "</tr>";
+    });
+    $("#pa_tbody").html(html);
+}
+function loadAccounts(after) {
+    $.ajax({ type: "GET", url: PA_BASE + "/list", dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) {
+                $("#pa_tbody").html('<tr><td colspan="9" class="y-empty">加载失败：' + esc((res && res.msg) || "") + "</td></tr>");
+                return;
+            }
+            var d = res.data || {};
+            paAccounts = d.accounts || [];
+            paTunnels = d.tunnels || [];
+            paNow = d.now || Math.floor(Date.now() / 1000);
+            fillTunnelOptions();
+            renderSummary();
+            renderTable();
+            if (typeof after === "function") after();
+        })
+        .fail(function () {
+            $("#pa_tbody").html('<tr><td colspan="9" class="y-empty">请求失败，请检查网络或登录状态</td></tr>');
+        });
+}
+
+function syncTermUI() {
+    var term = $("#pa_term").val();
+    $("#pa_expire_box").toggle(term === "short");
+    $("#pa_term_hint").text(term === "short"
+        ? "短期账号必须设置到期时间，到期后认证自动拒绝；账号记录仍保留，可停用或删除。"
+        : "长期账号不设置到期时间，长期有效；仍可随时停用或删除。");
+}
+
+function setExpireDays(days) {
+    $("#pa_term").val("short");
+    var ts = Math.floor((Date.now() + days * 86400000) / 1000);
+    $("#pa_expire").val(toLocalInput(ts));
+    paExpireTouched = true;
+    syncTermUI();
+}
+
+function resetFilters() {
+    $("#pa_filter_tunnel").val("");
+    $("#pa_filter_term").val("");
+    $("#pa_filter_state").val("");
+    $("#pa_filter_kw").val("");
+    renderTable();
+}
+
+function openCreate() {
+    if (!paTunnels.length) {
+        toastr.warning("当前没有 socks5 / httpProxy / mixProxy 隧道，请先创建隧道");
+        return;
+    }
+    $("#pa_id").val("");
+    $("#pa_form_title").text("新增代理账号");
+    $("#pa_tunnel").prop("disabled", false);
+    if (!$("#pa_tunnel").val()) $("#pa_tunnel").val(paTunnels[0].id);
+    $("#pa_username").val("");
+    $("#pa_password").val("").attr("placeholder", "必填");
+    $("#pa_term").val("long");
+    $("#pa_expire").val("");
+    $("#pa_flow").val("0");
+    $("#pa_max_conn").val("0");
+    $("#pa_qps").val("0");
+    $("#pa_remark").val("");
+    $("#pa_enabled").val("true");
+    paFlowTouched = true; paOrigFlow = 0;
+    paExpireTouched = true; paOrigExpire = 0;
+    syncTermUI();
+    $("#pa_form_box").show();
+    $("#pa_username").trigger("focus");
+}
+
+function openEdit(id) {
+    var a = findAccount(id);
+    if (!a) { toastr.warning("账号已不存在，请刷新列表"); return; }
+    var term = termOf(a);
+    $("#pa_id").val(a.id);
+    $("#pa_form_title").text("编辑代理账号 #" + a.id);
+    var t = a.tunnel || {};
+    if (t.exists) {
+        $("#pa_tunnel").prop("disabled", true).val(a.tunnel_id);
+    } else {
+        $("#pa_tunnel").html('<option value="' + a.tunnel_id + '">#' + a.tunnel_id + "（隧道已删除）</option>").prop("disabled", true);
+    }
+    $("#pa_username").val(a.username || "");
+    $("#pa_password").val("").attr("placeholder", "留空=沿用原密码");
+    $("#pa_term").val(term);
+    $("#pa_expire").val(term === "short" ? toLocalInput(a.expire_at) : "");
+    $("#pa_flow").val(a.flow_limit > 0 ? String(Math.round((a.flow_limit / 1048576) * 100) / 100) : "0");
+    $("#pa_max_conn").val(a.max_conn || 0);
+    $("#pa_qps").val(a.qps || 0);
+    $("#pa_remark").val(a.remark || "");
+    $("#pa_enabled").val(a.enabled ? "true" : "false");
+    paFlowTouched = false; paOrigFlow = a.flow_limit || 0;
+    paExpireTouched = false; paOrigExpire = term === "short" ? (a.expire_at || 0) : 0;
+    syncTermUI();
+    $("#pa_form_box").show();
+}
+
+function closeForm() {
+    $("#pa_form_box").hide();
+    $("#pa_password").val("");
+}
+function saveAccount() {
+    var btn = $("#pa_save_btn");
+    if (btn.prop("disabled")) return;
+    var id = $("#pa_id").val();
+    var username = $.trim($("#pa_username").val() || "");
+    if (!username) { toastr.warning("请填写账号名"); return; }
+    var pwd = $("#pa_password").val() || "";
+    if (!id && !pwd) { toastr.warning("新建账号必须填写密码"); return; }
+    var term = $("#pa_term").val();
+    var data = {
+        username: username,
+        password: pwd,
+        term: term,
+        enabled: $("#pa_enabled").val(),
+        max_conn: $("#pa_max_conn").val() || "0",
+        qps: $("#pa_qps").val() || "0",
+        remark: $("#pa_remark").val() || ""
+    };
+    if (id) {
+        data.id = id;
+    } else {
+        data.tunnel_id = $("#pa_tunnel").val();
+    }
+    if (term === "short") {
+        var raw = $("#pa_expire").val();
+        if (!raw) { toastr.warning("短期账号必须设置到期时间"); return; }
+        var ts = Math.floor(new Date(raw).getTime() / 1000);
+        if (!ts || isNaN(ts)) { toastr.warning("到期时间格式不正确"); return; }
+        if (id && !paExpireTouched && paOrigExpire > 0) {
+            data.expire_at = String(paOrigExpire);
+        } else {
+            data.expire_at = String(ts);
+        }
+    } else {
+        data.expire_at = "";
+    }
+    if (id && !paFlowTouched) {
+        data.flow_limit = String(paOrigFlow);
+    } else {
+        var mb = parseFloat($("#pa_flow").val() || "0");
+        if (isNaN(mb) || mb < 0) { toastr.warning("流量配额必须是非负数（单位 MB）"); return; }
+        data.flow_limit = String(Math.round(mb * 1048576));
+    }
+    btn.prop("disabled", true);
+    $.ajax({ type: "POST", url: PA_BASE + "/save", data: data, dataType: "json" })
+        .done(function (res) {
+            btn.prop("disabled", false);
+            if (!res || res.status !== 1) { toastr.error((res && res.msg) || "保存失败"); return; }
+            toastr.success(res.msg || "保存成功");
+            var newId = (res.data && res.data.id) ? res.data.id : Number(id);
+            closeForm();
+            loadAccounts(function () { if (pwd) showCredential(newId, pwd); });
+        })
+        .fail(function () { btn.prop("disabled", false); toastr.error("请求失败，请检查网络或登录状态"); });
+}
+function credRow(label, value) {
+    var d = document.createElement("div");
+    d.appendChild(document.createTextNode(label));
+    var c = document.createElement("code");
+    c.textContent = value;
+    d.appendChild(c);
+    return d;
+}
+
+function showCredential(id, pwd) {
+    var a = findAccount(id);
+    if (!a) return;
+    var t = a.tunnel || {};
+    var host = window.location.hostname || "服务器地址";
+    var addr = host + (t.port ? ":" + t.port : "");
+    var u = encodeURIComponent(a.username);
+    var p = encodeURIComponent(pwd);
+    var schemes = (t.mode === "socks5") ? ["socks5h"] : (t.mode === "mixProxy" ? ["http", "socks5h"] : ["http"]);
+    var box = document.getElementById("pa_cred_box");
+    box.innerHTML = "";
+    var title = document.createElement("div");
+    title.className = "pa-cred-title";
+    var ico = document.createElement("i");
+    ico.className = "fa fa-key";
+    title.appendChild(ico);
+    title.appendChild(document.createTextNode(" 账号凭据（仅显示一次，请立即保存）"));
+    box.appendChild(title);
+    box.appendChild(credRow("账号：", a.username));
+    box.appendChild(credRow("密码：", pwd));
+    box.appendChild(credRow("代理地址：", addr + "（" + modeLabel(t.mode) + (t.port ? "，端口 " + t.port : "") + "）"));
+    schemes.forEach(function (s) {
+        box.appendChild(credRow("示例：", "curl -x " + s + "://" + u + ":" + p + "@" + addr + " https://example.com"));
+    });
+    var note = document.createElement("div");
+    note.className = "y-sub";
+    note.textContent = "代理地址按当前访问地址推断，若端口对外地址不同请自行替换；密码不会再次显示。";
+    box.appendChild(note);
+    box.style.display = "block";
+}
+
+function toggleAccount(id, enabled) {
+    $.ajax({ type: "POST", url: PA_BASE + "/toggle", data: { id: id, enabled: enabled ? "true" : "false" }, dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) { toastr.error((res && res.msg) || "操作失败"); return; }
+            toastr.success(res.msg || "已更新");
+            loadAccounts();
+        })
+        .fail(function () { toastr.error("请求失败，请检查网络或登录状态"); });
+}
+
+function deleteAccount(id) {
+    var a = findAccount(id);
+    if (!a) { toastr.warning("账号已不存在，请刷新列表"); return; }
+    if (!window.confirm("确认删除账号「" + a.username + "」？删除后该账号立即失效且无法恢复。")) return;
+    $.ajax({ type: "POST", url: PA_BASE + "/delete", data: { id: id }, dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) { toastr.error((res && res.msg) || "删除失败"); return; }
+            toastr.success(res.msg || "已删除");
+            loadAccounts();
+        })
+        .fail(function () { toastr.error("请求失败，请检查网络或登录状态"); });
+}
+
+$(function () {
+    $("#pa_filter_tunnel, #pa_filter_term, #pa_filter_state").on("change", renderTable);
+    $("#pa_filter_kw").on("input", renderTable);
+    $("#pa_term").on("change", function () { paExpireTouched = true; syncTermUI(); });
+    $("#pa_expire").on("input change", function () { paExpireTouched = true; });
+    $("#pa_flow").on("input change", function () { paFlowTouched = true; });
+    loadAccounts();
+});
+</script>

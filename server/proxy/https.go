@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"ehang.io/nps/lib/cache"
+	"ehang.io/nps/lib/certmgr"
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/conn"
 	"ehang.io/nps/lib/crypt"
@@ -48,31 +49,42 @@ func (https *HttpsServer) Start() error {
 			logs.Debug("the url %s can't be parsed!,remote addr %s", serverName, c.RemoteAddr().String())
 			return
 		} else {
-			if host.CertFilePath == "" || host.KeyFilePath == "" {
+			certInput, keyInput := host.CertFilePath, host.KeyFilePath
+			if host.CertId > 0 {
+				// 使用「证书管理」中的托管证书（续签后文件内容变化会自动重载 listener）
+				cf, kf, err := certmgr.GetHostCertFiles(host.CertId)
+				if err == nil {
+					certInput, keyInput = cf, kf
+				} else {
+					// 证书尚未签发成功/文件缺失时回退到手动证书或客户端证书，避免主机 HTTPS 直接不可用
+					logs.Warn("托管证书不可用 host id %d cert id %d: %v，回退到手动/客户端证书", host.Id, host.CertId, err)
+				}
+			}
+			if certInput == "" || keyInput == "" {
 				logs.Debug("加载客户端本地证书")
 				https.handleHttps2(c, serverName, rb, r)
 			} else {
 				logs.Debug("使用上传证书")
 
 				// 判断是路径还是证书，-----BEGIN 开头的为证书
-				if strings.Contains(host.CertFilePath, "-----BEGIN") || strings.Contains(host.KeyFilePath, "-----BEGIN") {
+				if strings.Contains(certInput, "-----BEGIN") || strings.Contains(keyInput, "-----BEGIN") {
 					logs.Debug("通过上传文件加载证书")
-					https.cert(host, c, rb, host.CertFilePath, host.KeyFilePath)
+					https.cert(host, c, rb, certInput, keyInput)
 				} else {
 					logs.Debug("通过路径加载证书")
-					if !common.FileExists(host.CertFilePath) || !common.FileExists(host.KeyFilePath) {
+					if !common.FileExists(certInput) || !common.FileExists(keyInput) {
 						c.Close()
-						logs.Error("证书或秘钥文件不存在", host.KeyFilePath, host.CertFilePath)
+						logs.Error("证书或秘钥文件不存在", keyInput, certInput)
 						return
 					}
 
-					cert, err := common.ReadAllFromFile(host.CertFilePath)
+					cert, err := common.ReadAllFromFile(certInput)
 					if err != nil {
 						c.Close()
 						logs.Error("加载证书失败", err)
 						return
 					}
-					key, err := common.ReadAllFromFile(host.KeyFilePath)
+					key, err := common.ReadAllFromFile(keyInput)
 					if err != nil {
 						c.Close()
 						logs.Error("加载证书秘钥失败", err)
@@ -80,9 +92,7 @@ func (https *HttpsServer) Start() error {
 					}
 
 					https.cert(host, c, rb, string(cert), string(key))
-
 				}
-
 			}
 		}
 	})
@@ -201,16 +211,22 @@ func (https *HttpsServer) cert(host *file.Host, c net.Conn, rb []byte, certFileU
 
 	logs.Info("当前 Listener 连接数量", i)
 
+	// 监听缓存 key：证书内容 + 是否启用 HTTP/2（切换 HTTP/2 时重建 listener）
+	certKey := certFileUrl
+	if host.EnableHTTP2 {
+		certKey += "|h2=1"
+	}
+
 	if cert, ok := https.hostIdCertMap.Load(host.Id); ok {
-		if cert == certFileUrl {
+		if cert == certKey {
 			// 证书已经存在，直接加载
-			if v, ok := https.httpsListenerMap.Load(certFileUrl); ok {
+			if v, ok := https.httpsListenerMap.Load(certKey); ok {
 				l = v.(*HttpsListener)
 			}
 		} else {
-			// 证书修改过，重新加载证书
+			// 证书或 HTTP/2 开关变更，重新加载
 			l = NewHttpsListener(https.listener)
-			https.NewHttps(l, certFileUrl, keyFileUrl)
+			https.NewHttps(l, certFileUrl, keyFileUrl, host.EnableHTTP2)
 			if oldL, ok := https.httpsListenerMap.Load(cert); ok {
 				err := oldL.(*HttpsListener).Close()
 				if err != nil {
@@ -218,15 +234,22 @@ func (https *HttpsServer) cert(host *file.Host, c net.Conn, rb []byte, certFileU
 				}
 				https.httpsListenerMap.Delete(cert)
 			}
-			https.httpsListenerMap.Store(certFileUrl, l)
-			https.hostIdCertMap.Store(host.Id, certFileUrl)
+			https.httpsListenerMap.Store(certKey, l)
+			https.hostIdCertMap.Store(host.Id, certKey)
 		}
 	} else {
 		// 第一次加载证书
 		l = NewHttpsListener(https.listener)
-		https.NewHttps(l, certFileUrl, keyFileUrl)
-		https.httpsListenerMap.Store(certFileUrl, l)
-		https.hostIdCertMap.Store(host.Id, certFileUrl)
+		https.NewHttps(l, certFileUrl, keyFileUrl, host.EnableHTTP2)
+		https.httpsListenerMap.Store(certKey, l)
+		https.hostIdCertMap.Store(host.Id, certKey)
+	}
+
+	if l == nil {
+		l = NewHttpsListener(https.listener)
+		https.NewHttps(l, certFileUrl, keyFileUrl, host.EnableHTTP2)
+		https.httpsListenerMap.Store(certKey, l)
+		https.hostIdCertMap.Store(host.Id, certKey)
 	}
 
 	acceptConn := conn.NewConn(c)
@@ -289,10 +312,10 @@ func (https *HttpsServer) Close() error {
 }
 
 // new https server by cert and key file
-func (https *HttpsServer) NewHttps(l net.Listener, certFile string, keyFile string) {
+func (https *HttpsServer) NewHttps(l net.Listener, certFile string, keyFile string, h2 bool) {
 	go func() {
 		//logs.Error(https.NewServer(0, "https").ServeTLS(l, certFile, keyFile))
-		logs.Error(https.NewServerWithTls(0, "https", l, certFile, keyFile))
+		logs.Error(https.NewServerWithTls(0, "https", l, certFile, keyFile, h2))
 
 	}()
 }
@@ -351,24 +374,31 @@ func (https *HttpsServer) handleHttps(c net.Conn) {
 type HttpsListener struct {
 	acceptConn     chan *conn.Conn
 	parentListener net.Listener
+	closed         chan struct{}
+	closeOnce      sync.Once
 }
 
 // https listener
 func NewHttpsListener(l net.Listener) *HttpsListener {
-	return &HttpsListener{parentListener: l, acceptConn: make(chan *conn.Conn)}
+	return &HttpsListener{parentListener: l, acceptConn: make(chan *conn.Conn), closed: make(chan struct{})}
 }
 
 // accept
 func (httpsListener *HttpsListener) Accept() (net.Conn, error) {
-	httpsConn := <-httpsListener.acceptConn
-	if httpsConn == nil {
-		return nil, errors.New("get connection error")
+	select {
+	case httpsConn := <-httpsListener.acceptConn:
+		if httpsConn == nil {
+			return nil, errors.New("get connection error")
+		}
+		return httpsConn, nil
+	case <-httpsListener.closed:
+		return nil, errors.New("https listener closed")
 	}
-	return httpsConn, nil
 }
 
 // close
 func (httpsListener *HttpsListener) Close() error {
+	httpsListener.closeOnce.Do(func() { close(httpsListener.closed) })
 	return nil
 }
 

@@ -1,0 +1,331 @@
+<!-- 客户端端口对照表：左客户端、右端口，支持行内直接改类型与端口 -->
+<style>
+.cp-page .y-table { width:100%; border-collapse:collapse; font-size:13px; }
+.cp-page .y-table th { text-align:left; color:#6b7280; font-weight:600; padding:8px; border-bottom:1px solid #eef1f5; white-space:nowrap; }
+.cp-page .y-table td { padding:8px; border-bottom:1px solid #f3f5f8; vertical-align:top; color:#1F2933; word-break:break-all; }
+.cp-page .y-sub { font-size:12px; color:#6b7280; margin-top:3px; word-break:break-all; }
+.cp-page .y-empty { text-align:center; color:#9ca3af; padding:20px 10px; }
+.cp-page .y-tag { display:inline-block; padding:1px 8px; border-radius:9px; font-size:12px; }
+.cp-page .y-tag.ok { background:#e8f6ef; color:#2E9E6B; }
+.cp-page .y-tag.warn { background:#fdf3e3; color:#b9770e; }
+.cp-page .cp-filters { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px; }
+.cp-page .cp-filters label { display:block; font-size:12px; color:#6b7280; margin:0 0 4px; }
+.cp-page .cp-mode, .cp-page .cp-port { max-width:150px; height:30px; padding:2px 6px; font-size:13px; }
+.cp-page .cp-dirty { background:#fdf8ec; }
+.cp-page .cp-op { display:flex; gap:6px; flex-wrap:wrap; }
+.cp-page .cp-op .btn { padding:2px 8px; font-size:12px; line-height:1.6; }
+.cp-page .cp-note { font-size:12px; color:#6b7280; margin-top:10px; }
+</style>
+<div class="wrapper wrapper-content cp-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <h2><i class="fa fa-plug"></i> 客户端端口</h2>
+            <p>左边客户端、右边端口的对照表：直接在表格里改<b>类型</b>和<b>端口</b>，点「保存」后隧道自动重启生效；目标、密码、ACL、来源白名单、代理账号等其余配置保持不变。</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-white" type="button" onclick="loadTunnels()"><i class="fa fa-refresh"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-table"></i></span>
+            <div class="nps-card-heading">
+                <h4>隧道列表</h4>
+                <p>只改类型或端口时不用进隧道编辑页；改类型会按新类型校验必填项（目标 / 密码 / 本地路径），不满足会拒绝并提示。</p>
+            </div>
+            <div class="nps-card-meta" id="cp_summary"></div>
+        </div>
+        <div class="nps-card-body">
+            <div class="cp-filters">
+                <div>
+                    <label for="cp_filter_client">客户端</label>
+                    <select class="form-control" id="cp_filter_client" style="min-width:200px;"><option value="">全部客户端</option></select>
+                </div>
+                <div>
+                    <label for="cp_filter_mode">类型</label>
+                    <select class="form-control" id="cp_filter_mode" style="min-width:140px;"><option value="">全部类型</option></select>
+                </div>
+                <div>
+                    <label for="cp_filter_state">状态</label>
+                    <select class="form-control" id="cp_filter_state" style="min-width:120px;">
+                        <option value="">全部</option>
+                        <option value="running">运行中</option>
+                        <option value="stopped">未运行</option>
+                    </select>
+                </div>
+                <div style="flex:1;min-width:180px;">
+                    <label for="cp_filter_kw">关键字（端口 / 备注 / 目标 / 客户端）</label>
+                    <input class="form-control" type="text" id="cp_filter_kw" placeholder="输入后即时筛选">
+                </div>
+                <div>
+                    <button class="btn btn-white" type="button" onclick="resetFilters()"><i class="fa fa-filter"></i> 重置筛选</button>
+                </div>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table class="y-table">
+                    <thead>
+                    <tr>
+                        <th style="width:250px;">客户端</th>
+                        <th style="width:160px;">类型</th>
+                        <th style="width:150px;">端口</th>
+                        <th>备注 / 目标</th>
+                        <th style="width:110px;">状态</th>
+                        <th style="width:150px;">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="cp_tbody"><tr><td colspan="6" class="y-empty">正在加载…</td></tr></tbody>
+                </table>
+            </div>
+
+            <div class="cp-note">提示：secret / p2p 不监听端口，端口列不可改；改成代理类型（socks5 / httpProxy / mixProxy）时，服务端出网代理必须已有代理账号，否则会被拒绝。改回非代理类型时，该隧道已有的代理账号会保留。</div>
+        </div>
+    </div>
+</div>
+
+<script>
+var CP_BASE = "{{.web_base_url}}/clientport";
+var cpTunnels = [];
+var cpClients = [];
+var cpModes = [];
+
+function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function modeLabel(mode) {
+    var map = {
+        tcp: "TCP", udp: "UDP", socks5: "SOCKS5", httpProxy: "HTTP 代理",
+        mixProxy: "混合代理", secret: "私密代理", p2p: "P2P", file: "文件访问"
+    };
+    return map[mode] || mode || "-";
+}
+
+function findTunnel(id) {
+    for (var i = 0; i < cpTunnels.length; i++) {
+        if (cpTunnels[i].id === id) return cpTunnels[i];
+    }
+    return null;
+}
+
+function resetFilters() {
+    $("#cp_filter_client").val("");
+    $("#cp_filter_mode").val("");
+    $("#cp_filter_state").val("");
+    $("#cp_filter_kw").val("");
+    renderTable();
+}
+function fillFilters() {
+    var cur = $("#cp_filter_client").val() || "";
+    var html = '<option value="">全部客户端</option>';
+    cpClients.forEach(function (c) {
+        html += '<option value="' + c.id + '">#' + c.id + " " + esc(c.remark || "(无备注)") + "</option>";
+    });
+    $("#cp_filter_client").html(html);
+    if (cur) $("#cp_filter_client").val(cur);
+
+    var mcur = $("#cp_filter_mode").val() || "";
+    var mhtml = '<option value="">全部类型</option>';
+    cpModes.forEach(function (m) {
+        mhtml += '<option value="' + m + '">' + esc(modeLabel(m)) + "</option>";
+    });
+    $("#cp_filter_mode").html(mhtml);
+    if (mcur) $("#cp_filter_mode").val(mcur);
+}
+
+function renderSummary() {
+    var total = cpTunnels.length, running = 0, egress = 0;
+    cpTunnels.forEach(function (t) {
+        if (t.running) running++;
+        if (t.is_server_egress) egress++;
+    });
+    $("#cp_summary").html(
+        '<span class="y-tag ok">隧道 ' + total + "</span> " +
+        '<span class="y-tag ok">运行中 ' + running + "</span> " +
+        '<span class="y-tag warn">未运行 ' + (total - running) + "</span> " +
+        '<span class="y-tag ok">客户端 ' + cpClients.length + "</span> " +
+        '<span class="y-tag ok">服务端出网 ' + egress + "</span>");
+}
+
+function filteredTunnels() {
+    var cid = $("#cp_filter_client").val() || "";
+    var mode = $("#cp_filter_mode").val() || "";
+    var st = $("#cp_filter_state").val() || "";
+    var kw = $.trim($("#cp_filter_kw").val() || "").toLowerCase();
+    return cpTunnels.filter(function (t) {
+        var c = t.client || {};
+        if (cid !== "" && String(c.id) !== cid) return false;
+        if (mode !== "" && t.mode !== mode) return false;
+        if (st === "running" && !t.running) return false;
+        if (st === "stopped" && t.running) return false;
+        if (kw) {
+            var hay = (String(t.port) + " " + (t.remark || "") + " " + (t.target || "") + " " +
+                (c.remark || "") + " #" + t.id + " #" + c.id).toLowerCase();
+            if (hay.indexOf(kw) < 0) return false;
+        }
+        return true;
+    });
+}
+
+function clientCell(t) {
+    var c = t.client || {};
+    var sub = t.is_server_egress ? "服务端出网（nps 自己拨号）" : (c.is_connect ? "在线" : "离线");
+    if (!t.is_server_egress && c.status === false) sub += " · 已禁止连接";
+    return "<b>#" + c.id + " " + esc(c.remark || "(无备注)") + "</b>" +
+        '<div class="y-sub">' + sub + "</div>";
+}
+
+function modeCell(t) {
+    var html = '<select class="form-control cp-mode">';
+    var has = false;
+    cpModes.forEach(function (m) {
+        if (m === t.mode) has = true;
+        html += '<option value="' + m + '"' + (m === t.mode ? " selected" : "") + ">" + esc(modeLabel(m)) + "</option>";
+    });
+    if (!has) {
+        html += '<option value="' + esc(t.mode) + '" selected>' + esc(modeLabel(t.mode)) + "（当前）</option>";
+    }
+    return html + "</select>";
+}
+
+function portCell(t) {
+    var noPort = (t.mode === "secret" || t.mode === "p2p");
+    return '<input class="form-control cp-port" type="number" min="1" max="65535" value="' + t.port + '"' +
+        (noPort ? " disabled" : "") + ">" +
+        '<div class="y-sub cp-noport"' + (noPort ? "" : ' style="display:none"') + ">该类型不监听端口</div>";
+}
+
+function infoCell(t) {
+    var s = t.remark ? "<b>" + esc(t.remark) + "</b>" : '<span class="y-sub" style="margin:0">（无备注）</span>';
+    if (t.target) s += '<div class="y-sub">目标 ' + esc(t.target) + "</div>";
+    if (t.proxy_accounts > 0) s += '<div class="y-sub">代理账号 ' + t.proxy_accounts + " 个</div>";
+    return s;
+}
+
+function stateCell(t) {
+    return t.running ? '<span class="y-tag ok">运行中</span>' : '<span class="y-tag warn">未运行</span>';
+}
+
+function opsCell(t) {
+    return '<div class="cp-op">' +
+        '<button class="btn btn-primary cp-save" type="button" disabled onclick="saveRow(' + t.id + ')">保存</button>' +
+        '<button class="btn btn-white" type="button" onclick="resetRow(' + t.id + ')">还原</button>' +
+        "</div>";
+}
+
+function renderTable() {
+    var rows = filteredTunnels();
+    if (!rows.length) {
+        var tip = cpTunnels.length ? "没有符合筛选条件的隧道" : "还没有隧道，请到「客户端」或各类型隧道页面创建";
+        $("#cp_tbody").html('<tr><td colspan="6" class="y-empty">' + tip + "</td></tr>");
+        return;
+    }
+    var html = "";
+    rows.forEach(function (t) {
+        html += '<tr data-id="' + t.id + '">' +
+            "<td>" + clientCell(t) + "</td>" +
+            "<td>" + modeCell(t) + "</td>" +
+            "<td>" + portCell(t) + "</td>" +
+            "<td>" + infoCell(t) + "</td>" +
+            "<td>" + stateCell(t) + "</td>" +
+            "<td>" + opsCell(t) + "</td>" +
+            "</tr>";
+    });
+    $("#cp_tbody").html(html);
+}
+function rowOf(id) {
+    var rows = document.querySelectorAll("#cp_tbody tr");
+    for (var i = 0; i < rows.length; i++) {
+        if (Number(rows[i].getAttribute("data-id")) === Number(id)) return rows[i];
+    }
+    return null;
+}
+
+function syncPortState(tr) {
+    var mode = tr.querySelector(".cp-mode").value;
+    var portEl = tr.querySelector(".cp-port");
+    var note = tr.querySelector(".cp-noport");
+    var noPort = (mode === "secret" || mode === "p2p");
+    portEl.disabled = noPort;
+    if (note) note.style.display = noPort ? "block" : "none";
+}
+
+function markDirty(tr) {
+    var id = Number(tr.getAttribute("data-id"));
+    var t = findTunnel(id);
+    if (!t) return;
+    syncPortState(tr);
+    var mode = tr.querySelector(".cp-mode").value;
+    var portEl = tr.querySelector(".cp-port");
+    var port = portEl.disabled ? t.port : Number(portEl.value);
+    var dirty = (mode !== t.mode) || (port !== t.port);
+    tr.className = dirty ? "cp-dirty" : "";
+    tr.querySelector(".cp-save").disabled = !dirty;
+}
+
+function resetRow(id) {
+    var tr = rowOf(id);
+    var t = findTunnel(id);
+    if (!tr || !t) return;
+    tr.querySelector(".cp-mode").value = t.mode;
+    tr.querySelector(".cp-port").value = t.port;
+    markDirty(tr);
+}
+
+function saveRow(id) {
+    var tr = rowOf(id);
+    var t = findTunnel(id);
+    if (!tr || !t) return;
+    var mode = tr.querySelector(".cp-mode").value;
+    var portEl = tr.querySelector(".cp-port");
+    var data = { id: id, type: mode };
+    if (!portEl.disabled) data.port = portEl.value;
+    tr.querySelector(".cp-save").disabled = true;
+    $.ajax({ type: "POST", url: CP_BASE + "/update", data: data, dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) {
+                toastr.error((res && res.msg) || "保存失败");
+                loadTunnels();
+                return;
+            }
+            toastr.success(res.msg || "已保存");
+            loadTunnels();
+        })
+        .fail(function () {
+            toastr.error("请求失败，请检查网络或登录状态");
+            loadTunnels();
+        });
+}
+
+function loadTunnels() {
+    $.ajax({ type: "GET", url: CP_BASE + "/list", dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) {
+                $("#cp_tbody").html('<tr><td colspan="6" class="y-empty">加载失败：' + esc((res && res.msg) || "") + "</td></tr>");
+                return;
+            }
+            var d = res.data || {};
+            cpTunnels = d.tunnels || [];
+            cpClients = d.clients || [];
+            cpModes = d.modes || [];
+            fillFilters();
+            renderSummary();
+            renderTable();
+        })
+        .fail(function () {
+            $("#cp_tbody").html('<tr><td colspan="6" class="y-empty">请求失败，请检查网络或登录状态</td></tr>');
+        });
+}
+
+$(function () {
+    $("#cp_tbody").on("change input", ".cp-mode, .cp-port", function () {
+        var tr = $(this).closest("tr")[0];
+        if (tr) markDirty(tr);
+    });
+    $("#cp_filter_client, #cp_filter_mode, #cp_filter_state").on("change", renderTable);
+    $("#cp_filter_kw").on("input", renderTable);
+    loadTunnels();
+});
+</script>

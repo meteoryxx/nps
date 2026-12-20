@@ -27,3 +27,4 @@
   * [捐助](donate.md)
   * [致谢](thanks.md)
   * [交流](discuss.md)
+* [开放接口（API Token）](api-token.md)

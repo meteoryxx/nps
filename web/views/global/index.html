@@ -88,6 +88,24 @@
                 </div>
             </section>
 
+            <!-- 客户端 IP 自动加入白名单 -->
+            <section class="nps-card nps-span-2">
+                <div class="nps-card-head">
+                    <span class="nps-card-ico nps-ico-blue"><i class="fa fa-magic"></i></span>
+                    <div class="nps-card-heading">
+                        <h4 langtag="word-autowhitelistclientip"></h4>
+                        <p langtag="info-descautowhitelistclientip"></p>
+                    </div>
+                    <div class="nps-card-meta">
+                        <label class="nps-switch">
+                            <input type="checkbox" id="autoWhitelistClientIp" name="auto_whitelist_client_ip" value="true" {{if .autoWhitelistClientIP}}checked{{end}}>
+                            <span class="nps-switch-ui"></span>
+                            <span class="nps-switch-text" langtag="word-enabled"></span>
+                        </label>
+                    </div>
+                </div>
+            </section>
+
             <!-- 全局 IP 白名单 -->
             <section class="nps-card">
                 <div class="nps-card-head">

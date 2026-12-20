@@ -1,0 +1,336 @@
+<!-- 消息提醒：PushPlus + Webhook -->
+<style>
+.notify-page .n-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px 18px; }
+@media (max-width: 800px) { .notify-page .n-grid { grid-template-columns:1fr; } }
+.notify-page .n-grid .form-group { margin-bottom:8px; }
+.notify-page label.n-lbl { display:block; font-size:13px; color:#374151; margin-bottom:5px; }
+.notify-page .n-hint { font-size:12px; color:#6b7280; margin-top:5px; line-height:1.6; }
+.notify-page .n-events { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:6px 14px; }
+.notify-page .n-events label { font-weight:400; display:flex; align-items:center; gap:8px; margin:0; font-size:13px; color:#374151; }
+.notify-page .n-table { width:100%; border-collapse:collapse; font-size:13px; }
+.notify-page .n-table th { text-align:left; color:#6b7280; font-weight:600; padding:8px; border-bottom:1px solid #eef1f5; white-space:nowrap; }
+.notify-page .n-table td { padding:8px; border-bottom:1px solid #f3f5f8; vertical-align:top; color:#1F2933; }
+.notify-page .n-table input.form-control { height:30px; padding:3px 8px; font-size:12px; }
+.notify-page .n-tag { display:inline-block; padding:1px 8px; border-radius:9px; font-size:12px; }
+.notify-page .n-tag.ok { background:#e8f6ef; color:#2E9E6B; }
+.notify-page .n-tag.fail { background:#fdecea; color:#c0392b; }
+.notify-page .n-empty { text-align:center; color:#9ca3af; padding:22px 10px; }
+</style>
+<div class="wrapper wrapper-content notify-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <h2><i class="fa fa-bell"></i> 消息提醒</h2>
+            <p>通过 <b>PushPlus（推送加）</b> 微信推送与自定义 Webhook 接收证书签发/到期/分发、客户端上下线与流量超限等事件提醒。</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" type="button" onclick="saveNotify()"><i class="fa fa-save"></i> 保存设置</button>
+            <button class="btn btn-white" type="button" id="notify_test_btn" onclick="testNotify()"><i class="fa fa-paper-plane"></i> 发送测试</button>
+        </div>
+    </div>
+
+    <div class="nps-card" style="margin-bottom:18px;">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-paper-plane"></i></span>
+            <div class="nps-card-heading">
+                <h4>PushPlus 设置</h4>
+                <p>在 <a href="https://www.pushplus.plus/" target="_blank" rel="noopener">pushplus.plus</a> 微信扫码登录后，复制你的 token 填入下方即可；token 仅保存在本机 conf/notify.json。</p>
+            </div>
+            <div class="nps-card-meta">
+                <label class="nps-switch" style="display:inline-flex;align-items:center;">
+                    <input type="checkbox" id="n_enabled">
+                    <span class="nps-switch-ui"></span>
+                    <span class="nps-switch-text" style="margin-left:10px;">启用消息提醒</span>
+                </label>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div class="n-grid">
+                <div class="form-group" style="grid-column:1 / -1;">
+                    <label class="n-lbl">PushPlus Token（必填，使用 PushPlus 时）</label>
+                    <input class="form-control" type="text" id="n_token" placeholder="32 位 token，来自 pushplus.plus 个人中心">
+                    <div class="n-hint">留空将无法使用 PushPlus 渠道（仍可使用 Webhook）。</div>
+                </div>
+                <div class="form-group">
+                    <label class="n-lbl">群组编码 topic（可选）</label>
+                    <input class="form-control" type="text" id="n_topic" placeholder="留空发给 token 本人；填写则发给该群组">
+                </div>
+                <div class="form-group">
+                    <label class="n-lbl">消息模板</label>
+                    <select class="form-control" id="n_template">
+                        <option value="html">html（支持换行排版）</option>
+                        <option value="txt">txt（纯文本）</option>
+                        <option value="markdown">markdown</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="n-lbl">发送渠道 channel</label>
+                    <select class="form-control" id="n_channel">
+                        <option value="">微信公众号（默认）</option>
+                        <option value="webhook">webhook</option>
+                        <option value="cp">企业微信</option>
+                        <option value="mail">邮箱</option>
+                        <option value="sms">短信</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="n-lbl">标题前缀</label>
+                    <input class="form-control" type="text" id="n_title_prefix" placeholder="[nps]">
+                </div>
+                <div class="form-group" style="grid-column:1 / -1;">
+                    <label class="n-lbl">证书到期提醒天数（逗号分隔，到期前命中阈值时提醒一次）</label>
+                    <input class="form-control" type="text" id="n_expire_days" placeholder="30,14,7,3,1">
+                    <div class="n-hint">每个阈值只提醒一次；证书到期当天会再提醒一次。</div>
+                </div>
+                <div class="form-group" style="grid-column:1 / -1;">
+                    <label class="n-lbl">订阅事件</label>
+                    <div class="n-events" id="n_events">
+                        <label><input type="checkbox" data-ev="cert_issued"> 证书签发 / 续签成功</label>
+                        <label><input type="checkbox" data-ev="cert_failed"> 证书签发失败</label>
+                        <label><input type="checkbox" data-ev="cert_expire"> 证书即将到期</label>
+                        <label><input type="checkbox" data-ev="cert_deploy"> 证书自动分发 / 重载失败</label>
+                        <label><input type="checkbox" data-ev="client_online"> 客户端上线</label>
+                        <label><input type="checkbox" data-ev="client_offline"> 客户端下线</label>
+                        <label><input type="checkbox" data-ev="flow_limit"> 客户端流量超限</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="nps-card" style="margin-bottom:18px;">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-violet"><i class="fa fa-code-branch"></i></span>
+            <div class="nps-card-heading">
+                <h4>Webhook 渠道（可选）</h4>
+                <p>事件发生时以 POST JSON <code>{event,title,content,timestamp}</code> 推送到该 URL，头 <code>X-NPS-Event</code>、<code>X-NPS-Signature: sha256=HMAC(secret, body)</code>。</p>
+            </div>
+            <div class="nps-card-meta">
+                <button class="btn btn-white btn-sm" type="button" onclick="addWebhookRow()"><i class="fa fa-plus"></i> 新增 Webhook</button>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <table class="n-table">
+                <thead>
+                <tr>
+                    <th style="width:120px;">名称</th>
+                    <th>URL</th>
+                    <th style="width:140px;">签名密钥（可选）</th>
+                    <th style="width:150px;">订阅事件（留空=全部）</th>
+                    <th style="width:56px;">启用</th>
+                    <th style="width:56px;">操作</th>
+                </tr>
+                </thead>
+                <tbody id="wh_tbody">
+                <tr><td colspan="6" class="n-empty">暂无 Webhook</td></tr>
+                </tbody>
+            </table>
+            <div class="n-hint" style="margin-top:8px;">修改 Webhook 后需要点击右上角「保存设置」才会生效。</div>
+        </div>
+    </div>
+
+    <div class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-amber"><i class="fa fa-history"></i></span>
+            <div class="nps-card-heading">
+                <h4>发送历史</h4>
+                <p>最近 100 条通知发送记录（标题、事件、结果与失败原因）。</p>
+            </div>
+            <div class="nps-card-meta">
+                <button class="btn btn-white btn-sm" type="button" onclick="loadNotify()"><i class="fa fa-refresh"></i> 刷新</button>
+                <button class="btn btn-white btn-sm" type="button" onclick="clearHistory()"><i class="fa fa-eraser"></i> 清空历史</button>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <table class="n-table">
+                <thead>
+                <tr>
+                    <th style="width:150px;">时间</th>
+                    <th style="width:120px;">事件</th>
+                    <th>标题 / 内容</th>
+                    <th style="width:90px;">结果</th>
+                </tr>
+                </thead>
+                <tbody id="hist_tbody">
+                <tr><td colspan="4" class="n-empty">正在加载…</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+var NOTIFY_BASE = "{{.web_base_url}}/notify";
+var webhookRows = [];
+
+function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function fmtTime(unix) {
+    if (!unix) return "-";
+    var d = new Date(unix * 1000);
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function renderWebhooks(list) {
+    webhookRows = (list || []).map(function (w) {
+        return { id: w.id || 0, name: w.name || "", url: w.url || "", secret: w.secret || "", enabled: w.enabled !== false, events: (w.events || []).join(",") };
+    });
+    renderWebhookTable();
+}
+
+function renderWebhookTable() {
+    var tb = $("#wh_tbody");
+    if (!webhookRows.length) {
+        tb.html('<tr><td colspan="6" class="n-empty">暂无 Webhook，点击右上角「新增 Webhook」添加</td></tr>');
+        return;
+    }
+    var html = "";
+    webhookRows.forEach(function (w, i) {
+        html += '<tr data-i="' + i + '">' +
+            '<td><input class="form-control wh-name" value="' + esc(w.name) + '" placeholder="例如：钉钉机器人"></td>' +
+            '<td><input class="form-control wh-url" value="' + esc(w.url) + '" placeholder="https://..."></td>' +
+            '<td><input class="form-control wh-secret" value="' + esc(w.secret) + '" placeholder="可选"></td>' +
+            '<td><input class="form-control wh-events" value="' + esc(w.events) + '" placeholder="留空=全部事件"></td>' +
+            '<td style="text-align:center;"><input type="checkbox" class="wh-enabled" ' + (w.enabled ? "checked" : "") + '></td>' +
+            '<td style="text-align:center;"><button class="btn btn-danger btn-xs" type="button" onclick="removeWebhookRow(' + i + ')"><i class="fa fa-trash"></i></button></td>' +
+            '</tr>';
+    });
+    tb.html(html);
+}
+
+function addWebhookRow() {
+    collectWebhooksFromTable();
+    webhookRows.push({ id: 0, name: "", url: "", secret: "", enabled: true, events: "" });
+    renderWebhookTable();
+}
+
+function removeWebhookRow(i) {
+    collectWebhooksFromTable();
+    webhookRows.splice(i, 1);
+    renderWebhookTable();
+}
+
+function collectWebhooksFromTable() {
+    var rows = [];
+    $("#wh_tbody tr[data-i]").each(function () {
+        var tr = $(this);
+        rows.push({
+            id: parseInt(tr.attr("data-i"), 10) >= 0 && webhookRows[parseInt(tr.attr("data-i"), 10)] ? webhookRows[parseInt(tr.attr("data-i"), 10)].id || 0 : 0,
+            name: $.trim(tr.find(".wh-name").val()),
+            url: $.trim(tr.find(".wh-url").val()),
+            secret: $.trim(tr.find(".wh-secret").val()),
+            enabled: tr.find(".wh-enabled").is(":checked"),
+            events: $.trim(tr.find(".wh-events").val())
+        });
+    });
+    webhookRows = rows;
+}
+
+function fillConfig(cfg) {
+    cfg = cfg || {};
+    var ev = cfg.events || {};
+    $("#n_enabled").prop("checked", !!cfg.enabled);
+    $("#n_token").val(cfg.pushplus_token || "");
+    $("#n_topic").val(cfg.pushplus_topic || "");
+    $("#n_template").val(cfg.pushplus_template || "html");
+    $("#n_channel").val(cfg.pushplus_channel || "");
+    $("#n_title_prefix").val(cfg.title_prefix || "");
+    $("#n_expire_days").val((cfg.cert_expire_days || []).join(","));
+    $("#n_events input[data-ev]").each(function () {
+        var k = $(this).data("ev");
+        $(this).prop("checked", ev[k] !== false && ev[k] !== undefined);
+    });
+    renderWebhooks(cfg.webhooks || []);
+}
+
+function renderHistory(list) {
+    var tb = $("#hist_tbody");
+    if (!list || !list.length) {
+        tb.html('<tr><td colspan="4" class="n-empty">暂无发送记录</td></tr>');
+        return;
+    }
+    var html = "";
+    list.forEach(function (h) {
+        var okHtml = h.ok ? '<span class="n-tag ok">成功</span>' : '<span class="n-tag fail" title="' + esc(h.error || "") + '">失败</span>';
+        var content = esc(h.content || "").replace(/\n/g, "<br>");
+        var errHtml = h.error ? '<div style="color:#c0392b;font-size:12px;margin-top:4px;">' + esc(h.error) + "</div>" : "";
+        html += "<tr>" +
+            "<td>" + fmtTime(h.time) + "</td>" +
+            "<td>" + esc(h.event || "") + "</td>" +
+            '<td><div style="font-weight:600;">' + esc(h.title || "") + '</div><div style="color:#4b5563;font-size:12px;margin-top:2px;">' + content + "</div>" + errHtml + "</td>" +
+            "<td>" + okHtml + "</td>" +
+            "</tr>";
+    });
+    tb.html(html);
+}
+
+function loadNotify() {
+    $.ajax({ type: "GET", url: NOTIFY_BASE + "/config", dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) { toastr.error((res && res.msg) || "加载失败"); return; }
+            var d = res.data || {};
+            fillConfig(d.config || {});
+            renderHistory(d.history || []);
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function saveNotify() {
+    collectWebhooksFromTable();
+    var events = [];
+    $("#n_events input[data-ev]:checked").each(function () { events.push($(this).data("ev")); });
+    var whList = webhookRows.map(function (w) {
+        return {
+            id: w.id || 0, name: w.name, url: w.url, secret: w.secret, enabled: !!w.enabled,
+            events: w.events ? w.events.split(",").map(function (s) { return $.trim(s); }).filter(function (s) { return s !== ""; }) : []
+        };
+    });
+    var data = {
+        enabled: $("#n_enabled").is(":checked") ? "1" : "0",
+        pushplus_token: $.trim($("#n_token").val()),
+        pushplus_topic: $.trim($("#n_topic").val()),
+        pushplus_template: $("#n_template").val(),
+        pushplus_channel: $("#n_channel").val(),
+        title_prefix: $.trim($("#n_title_prefix").val()),
+        cert_expire_days: $.trim($("#n_expire_days").val()),
+        events_set: "1",
+        events: events.join(","),
+        webhooks_set: "1",
+        webhooks: JSON.stringify(whList)
+    };
+    $.ajax({ type: "POST", url: NOTIFY_BASE + "/save", data: data, dataType: "json" })
+        .done(function (res) {
+            if (res && res.status === 1) {
+                toastr.success(res.msg || "设置已保存");
+                if (res.data) fillConfig(res.data);
+            } else {
+                toastr.error((res && res.msg) || "保存失败");
+            }
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function testNotify() {
+    var btn = $("#notify_test_btn");
+    if (btn.prop("disabled")) return;
+    btn.prop("disabled", true);
+    $.ajax({ type: "POST", url: NOTIFY_BASE + "/test", dataType: "json" })
+        .done(function (res) {
+            btn.prop("disabled", false);
+            if (res && res.status === 1) { toastr.success(res.msg || "测试消息已发送"); loadNotify(); }
+            else toastr.error((res && res.msg) || "发送失败");
+        }).fail(function () { btn.prop("disabled", false); toastr.error("请求失败，请检查网络"); });
+}
+
+function clearHistory() {
+    if (!confirm("确定清空全部发送历史吗？")) return;
+    $.ajax({ type: "POST", url: NOTIFY_BASE + "/clear", dataType: "json" })
+        .done(function (res) {
+            if (res && res.status === 1) { toastr.success("发送历史已清空"); loadNotify(); }
+            else toastr.error((res && res.msg) || "操作失败");
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+$(function () { loadNotify(); });
+</script>

@@ -135,6 +135,65 @@
             </div>
         </section>
 
+
+        <!-- 代理账号与出网策略 -->
+        <section class="nps-card nps-form-section">
+            <div class="nps-card-head">
+                <span class="nps-card-ico nps-ico-blue"><i class="fa fa-shield"></i></span>
+                <div class="nps-card-heading">
+                    <h4>代理账号与出网策略</h4>
+                    <p>仅 socks5 / httpProxy / mixProxy 生效；服务端出网代理必须至少配置一个账号</p>
+                </div>
+            </div>
+            <div class="nps-card-body">
+                <div class="nps-form-grid">
+                    <div class="form-group nps-span-2" id="proxy_ip_whitelist">
+                        <label class="control-label font-bold">来源 IP 白名单</label>
+                        <div class="col-sm-10">
+                            <textarea class="form-control" name="proxy_ip_whitelist" rows="3" placeholder="每行一个 IP 或 CIDR，留空表示不限制"></textarea>
+                            <span class="help-block m-b-none">命中白名单的来源才允许连接代理。</span>
+                        </div>
+                    </div>
+                    <div class="form-group nps-span-2" id="proxy_allow_private">
+                        <label class="control-label font-bold">允许访问内网</label>
+                        <label class="nps-switch">
+                            <input type="checkbox" name="proxy_allow_private" value="true">
+                            <span class="nps-switch-ui"></span>
+                            <span class="nps-switch-text">默认拒绝内网/回环地址与 nps 自身端口；开启后允许内网（nps 自身端口仍拒绝）</span>
+                        </label>
+                    </div>
+                    <div class="form-group nps-span-2" id="proxy_accounts_box">
+                        <label class="control-label font-bold">代理账号</label>
+                        <div class="col-sm-10">
+                            <input type="hidden" name="proxy_accounts" id="proxy_accounts" value="[]">
+                            <input type="hidden" name="proxy_accounts_sync" value="1">
+                            <div id="proxyAccountsData" data-accounts="[]" style="display:none"></div>
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-condensed" id="proxyAccountsTable">
+                                    <thead>
+                                    <tr>
+                                        <th style="min-width:120px;">账号</th>
+                                        <th style="min-width:120px;">密码</th>
+                                        <th style="width:60px;">启用</th>
+                                        <th style="min-width:170px;">到期时间</th>
+                                        <th style="min-width:110px;">配额(MB)</th>
+                                        <th style="min-width:90px;">并发上限</th>
+                                        <th style="min-width:90px;">QPS 上限</th>
+                                        <th style="min-width:120px;">备注</th>
+                                        <th style="width:50px;"></th>
+                                    </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-white" id="proxyAccountAdd"><i class="fa fa-plus"></i> 添加账号</button>
+                            <span class="help-block m-b-none">密码只存哈希，页面不会回显；编辑时留空表示沿用原密码。</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        <script src="{{.web_base_url}}/static/js/nps-proxy-accounts.js?v={{ static_ver "static/js/nps-proxy-accounts.js" }}"></script>
         <!-- 转发参数 -->
         <section class="nps-card nps-form-section">
             <div class="nps-card-head">
@@ -179,7 +238,7 @@
         <div class="nps-save-bar">
             <span class="nps-dirty" data-nps-dirty-hint><i class="fa fa-circle"></i><span langtag="info-unsavedchanges"></span></span>
             <a class="btn btn-white" href="{{.web_base_url}}/index/{{.type}}"><span langtag="word-cancel"></span></a>
-            <button class="btn btn-success" type="button" onclick="submitform('add', '{{.web_base_url}}/index/add', $('form').serializeArray())">
+            <button class="btn btn-success" type="button" onclick="collectProxyAccounts(); submitform('add', '{{.web_base_url}}/index/add', $('form').serializeArray())">
                 <i class="fa fa-check"></i><span langtag="word-add"></span>
             </button>
         </div>
@@ -190,9 +249,9 @@
     arr["all"] = ["port", "target", "password", "local_path", "strip_pre", "local_proxy", "client_id", "server_ip"]
     arr["tcp"] = ["port", "target", "local_proxy", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
     arr["udp"] = ["port", "target", "local_proxy", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
-    arr["socks5"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
-    arr["mixProxy"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
-    arr["httpProxy"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl"]
+    arr["socks5"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl", "proxy_ip_whitelist", "proxy_allow_private", "proxy_accounts_box"]
+    arr["mixProxy"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl", "proxy_ip_whitelist", "proxy_allow_private", "proxy_accounts_box"]
+    arr["httpProxy"] = ["port", "client_id", "server_ip", "dest_acl_mode", "dest_acl", "proxy_ip_whitelist", "proxy_allow_private", "proxy_accounts_box"]
     arr["secret"] = ["target", "password", "client_id", "server_ip"]
     arr["p2p"] = ["target", "password", "client_id", "server_ip"]
     arr["file"] = ["port", "local_path", "strip_pre", "client_id", "server_ip"]

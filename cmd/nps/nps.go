@@ -12,8 +12,12 @@ import (
 	"strings"
 	"sync"
 
+	"ehang.io/nps/lib/apitoken"
+	"ehang.io/nps/lib/audit"
+	"ehang.io/nps/lib/certmgr"
 	"ehang.io/nps/lib/file"
 	"ehang.io/nps/lib/install"
+	"ehang.io/nps/lib/stats"
 	"ehang.io/nps/lib/version"
 	"ehang.io/nps/server"
 	"ehang.io/nps/server/connection"
@@ -243,6 +247,13 @@ func (p *nps) run() error {
 }
 
 func run() {
+	// 证书管理：加载托管证书并在后台检查自动续签
+	certmgr.GetManager()
+	certmgr.StartRenewLoop()
+	// 访问统计（内存聚合 + 周期落盘）、审计日志与 API Token（惰性加载，启动时预热）
+	stats.GetManager()
+	audit.GetLogger()
+	apitoken.GetManager()
 	routers.Init()
 	controllers.InitLogin()
 	task := &file.Tunnel{

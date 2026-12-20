@@ -45,6 +45,45 @@
             </div>
         </div>
     </div>
+    {{if .certInfo}}
+    <div class="row">
+        <div class="col-lg-12">
+            <div class="ibox float-e-margins">
+                <div class="ibox-content" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:12px;min-width:260px;">
+                        <span style="width:40px;height:40px;border-radius:10px;background:#eef4ff;color:#2F6FD0;display:inline-flex;align-items:center;justify-content:center;font-size:18px;flex:none;"><i class="fa fa-certificate"></i></span>
+                        <div>
+                            <div style="font-size:13px;color:#6b7280;">HTTPS 证书到期倒计时</div>
+                            {{if eq "none" .certInfo.NearestTone}}
+                                <div style="font-size:15px;font-weight:600;color:#1F2933;">暂无托管证书</div>
+                            {{else}}
+                                <div style="font-size:15px;font-weight:600;color:#1F2933;">
+                                    {{.certInfo.NearestDomain}}
+                                    <span style="margin-left:8px;padding:1px 9px;border-radius:10px;font-size:13px;font-weight:600;
+                                        {{if eq "ok" .certInfo.NearestTone}}background:#e8f6ef;color:#2E9E6B;{{end}}
+                                        {{if eq "warn" .certInfo.NearestTone}}background:#fdf3e3;color:#b9770e;{{end}}
+                                        {{if eq "danger" .certInfo.NearestTone}}background:#fdecea;color:#c0392b;{{end}}
+                                    ">剩余 {{.certInfo.NearestDays}} 天</span>
+                                </div>
+                                <div style="font-size:12px;color:#6b7280;margin-top:2px;">到期时间 {{.certInfo.NearestExpiresText}}</div>
+                            {{end}}
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;">
+                        <div><span style="color:#6b7280;">证书总数</span> <b>{{.certInfo.Total}}</b></div>
+                        <div><span style="color:#6b7280;">有效</span> <b style="color:#2E9E6B;">{{.certInfo.Valid}}</b></div>
+                        <div><span style="color:#6b7280;">即将到期</span> <b style="color:#b9770e;">{{.certInfo.Expiring}}</b></div>
+                        <div><span style="color:#6b7280;">已过期 / 异常</span> <b style="color:#c0392b;">{{.certInfo.Expired}} / {{.certInfo.Error}}</b></div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                        <a class="btn btn-white btn-sm" href="{{.web_base_url}}/cert/index"><i class="fa fa-certificate"></i> 证书管理</a>
+                        <a class="btn btn-white btn-sm" href="{{.web_base_url}}/notify/index"><i class="fa fa-bell"></i> 消息提醒</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {{end}}
 
 
     <div class="row">

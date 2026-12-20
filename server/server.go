@@ -267,6 +267,11 @@ func AddTask(t *file.Tunnel) error {
 		logs.Error("taskId %d task %s start error: %s", t.Id, t.Remark, err.Error())
 		return err
 	}
+	// 服务端出网代理强制要求至少一个代理账号
+	if err := proxy.EnsureAccountAuth(t); err != nil {
+		logs.Error("taskId %d task %s start error: %s", t.Id, t.Remark, err.Error())
+		return err
+	}
 	if b := tool.TestServerPort(t.Port, t.Mode); !b && t.Mode != "httpHostServer" {
 		logs.Error("taskId %d start error port %d open failed", t.Id, t.Port)
 		return errors.New("the port open error")
@@ -310,13 +315,16 @@ func ensureTaskPort(t *file.Tunnel) error {
 
 // start task
 func StartTask(id int) error {
-	if t, err := file.GetDb().GetTask(id); err != nil {
+	t, err := file.GetDb().GetTask(id)
+	if err != nil {
 		return err
-	} else {
-		AddTask(t)
-		t.Status = true
-		file.GetDb().UpdateTask(t)
 	}
+	// 启动失败必须向上返回，避免页面显示「已启动」但端口没监听
+	if err := AddTask(t); err != nil {
+		return err
+	}
+	t.Status = true
+	file.GetDb().UpdateTask(t)
 	return nil
 }
 

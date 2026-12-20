@@ -914,6 +914,16 @@
 		<en-US>One IPv4 per line (no ranges). Listed IPs bypass the global password.</en-US>
 	</lang>
 
+	<lang id="word-autowhitelistclientip">
+		<zh-CN>客户端 IP 自动加入白名单</zh-CN>
+		<en-US>Auto-whitelist client IPs</en-US>
+	</lang>
+
+	<lang id="info-descautowhitelistclientip">
+		<zh-CN>启用后，客户端（npc）连接上线时，其来源 IP 会自动加入全局 IP 白名单（免全局密码验证）；开启时已上线的客户端会立即补加，已存在的 IP 不会重复添加，也不会随客户端下线自动移除。</zh-CN>
+		<en-US>When enabled, the source IP of each connected client (npc) is added to the global IP whitelist automatically (bypassing the global password). Clients already online are added immediately when enabled; existing IPs are not duplicated and added IPs are kept after the client goes offline.</en-US>
+	</lang>
+
 	<lang id="info-suchasblackiplist">
 		<zh-CN>例如&#10;10.1.50.203&#10;10.1.50.202</zh-CN>
 		<en-US>such as&#10;10.1.50.203&#10;10.1.50.202</en-US>
@@ -1487,5 +1497,29 @@
 	<lang id="info-requiredfields">
 		<zh-CN>请填写必填项</zh-CN>
 		<en-US>Please fill in the required fields</en-US>
+	</lang>
+	<lang id="word-certmanage">
+		<zh-CN>证书管理</zh-CN>
+		<en-US>Certificates</en-US>
+	</lang>
+	<lang id="word-notify">
+		<zh-CN>消息提醒</zh-CN>
+		<en-US>Notifications</en-US>
+	</lang>
+	<lang id="word-stats">
+		<zh-CN>访问统计</zh-CN>
+		<en-US>Access Stats</en-US>
+	</lang>
+	<lang id="word-systemops">
+		<zh-CN>系统运维</zh-CN>
+		<en-US>System</en-US>
+	</lang>
+	<lang id="word-proxyaccount">
+		<zh-CN>代理账号</zh-CN>
+		<en-US>Proxy Accounts</en-US>
+	</lang>
+	<lang id="word-clientport">
+		<zh-CN>客户端端口</zh-CN>
+		<en-US>Client Ports</en-US>
 	</lang>
 </content>

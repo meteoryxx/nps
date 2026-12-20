@@ -231,3 +231,10 @@ POST /index/start/
 | 参数 | 含义 |
 | --- | --- |
 | id | 隧道id |
+
+***
+
+## 开放接口（API Token）
+
+除上面的 Web 接口外，还提供一套只接受 API Token 的开放接口 /api/...，
+可管理客户端、隧道、域名与代理账号，详见 [api-token.md](api-token.md)。

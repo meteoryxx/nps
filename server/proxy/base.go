@@ -12,6 +12,7 @@ import (
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/conn"
 	"ehang.io/nps/lib/file"
+	"ehang.io/nps/lib/notify"
 	"github.com/astaxie/beego/logs"
 )
 
@@ -240,6 +241,7 @@ func (s *BaseServer) doAuth(r *http.Request, c *conn.Conn, u, p, failBytes, errM
 // check flow limit of the client ,and decrease the allow num of client
 func (s *BaseServer) CheckFlowAndConnNum(client *file.Client) error {
 	if client.Flow.FlowLimit > 0 && (client.Flow.FlowLimit<<20) < (client.Flow.ExportFlow+client.Flow.InletFlow) {
+		notify.GetManager().FlowLimit(client.Id, client.Remark)
 		return errors.New("Traffic exceeded")
 	}
 	if !client.GetConn() {
@@ -266,10 +268,16 @@ func (s *BaseServer) DealClient(c *conn.Conn, client *file.Client, addr string,
 		// 白名单内的IP直接通过，不需要任何验证
 		link := conn.NewLink(tp, addr, client.Cnf.Crypt, client.Cnf.Compress, c.Conn.RemoteAddr().String(), localProxy)
 		if target, err := s.bridge.SendLinkInfo(client.Id, link, s.task); err != nil {
+			if host != nil && addr != "" {
+				host.Target.MarkFailure(addr)
+			}
 			logs.Warn("get connection from client id %d  error %s", client.Id, err.Error())
 			c.Close()
 			return err
 		} else {
+			if host != nil && addr != "" {
+				host.Target.MarkSuccess(addr)
+			}
 			if f != nil {
 				f()
 			}
@@ -292,10 +300,16 @@ func (s *BaseServer) DealClient(c *conn.Conn, client *file.Client, addr string,
 
 	link := conn.NewLink(tp, addr, client.Cnf.Crypt, client.Cnf.Compress, c.Conn.RemoteAddr().String(), localProxy)
 	if target, err := s.bridge.SendLinkInfo(client.Id, link, s.task); err != nil {
+		if host != nil && addr != "" {
+			host.Target.MarkFailure(addr)
+		}
 		logs.Warn("get connection from client id %d  error %s", client.Id, err.Error())
 		c.Close()
 		return err
 	} else {
+		if host != nil && addr != "" {
+			host.Target.MarkSuccess(addr)
+		}
 		if f != nil {
 			f()
 		}

@@ -1,6 +1,8 @@
 .idea
 nps
 npc
+conf/certs/
+conf/certs.json
 conf/tasks.json
 conf/hosts.json
 conf/clients.json

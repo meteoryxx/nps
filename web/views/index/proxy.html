@@ -1,0 +1,160 @@
+<div class="wrapper wrapper-content nps-form-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <a class="nps-back" href="{{.web_base_url}}/index/{{.t.Mode}}"><i class="fa fa-arrow-left"></i> <span>返回列表</span></a>
+            <h2>代理连接信息</h2>
+            <p>隧道 #{{.t.Id}} · {{.t.Remark}}</p>
+        </div>
+    </div>
+
+    <section class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-plug"></i></span>
+            <div class="nps-card-heading">
+                <h4>连接信息</h4>
+                <p>把下面的地址填到浏览器、终端或系统代理设置里</p>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div class="nps-form-grid">
+                <div class="form-group">
+                    <label class="control-label font-bold">代理地址</label>
+                    <div class="col-sm-10"><code>{{.info.address}}</code></div>
+                </div>
+                <div class="form-group">
+                    <label class="control-label font-bold">类型</label>
+                    <div class="col-sm-10"><code>{{.info.mode}}</code></div>
+                </div>
+                <div class="form-group">
+                    <label class="control-label font-bold">出网方式</label>
+                    <div class="col-sm-10">
+                        {{if .info.is_server_egress}}服务端出网（nps 自己拨号，无需 npc 在线）{{else}}客户端出网（由 npc 所在主机拨号）{{end}}
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="control-label font-bold">账号认证</label>
+                    <div class="col-sm-10">
+                        {{if .info.require_auth}}必须使用代理账号{{else}}未强制（按隧道账号配置）{{end}}
+                    </div>
+                </div>
+                <div class="form-group nps-span-2">
+                    <label class="control-label font-bold">PAC 文件</label>
+                    <div class="col-sm-10">
+                        <a class="btn btn-sm btn-white" href="{{.info.pac_url}}"><i class="fa fa-download"></i> 下载 PAC</a>
+                        <a class="btn btn-sm btn-white" href="javascript:location.reload()"><i class="fa fa-refresh"></i> 刷新</a>
+                        <span class="help-block m-b-none">PAC 里不能带账号密码，浏览器会另行弹出认证框。</span>
+                    </div>
+                </div>
+            </div>
+            <div style="margin-top:12px;">
+                {{range .info.examples}}
+                <div style="margin-bottom:10px;">
+                    <div class="font-bold">{{.title}}</div>
+                    <code style="display:inline-block;padding:6px 10px;background:#f5f7fa;border-radius:4px;word-break:break-all;">{{.cmd}}</code>
+                </div>
+                {{end}}
+            </div>
+        </div>
+    </section>
+
+    <section class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico"><i class="fa fa-users"></i></span>
+            <div class="nps-card-heading">
+                <h4>代理账号</h4>
+                <p>密码只存哈希，页面不回显明文；重置密码请到隧道编辑页重新填写</p>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div class="table-responsive">
+                <table class="table table-striped table-hover">
+                    <thead>
+                    <tr>
+                        <th>账号</th>
+                        <th>状态</th>
+                        <th>到期</th>
+                        <th>入站流量</th>
+                        <th>出站流量</th>
+                        <th>配额</th>
+                        <th>并发/上限</th>
+                        <th>累计连接</th>
+                        <th>被拒</th>
+                        <th>备注</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {{range .info.accounts}}
+                    <tr>
+                        <td class="font-bold">{{.Username}}</td>
+                        <td>{{if .Enabled}}<span class="badge badge-primary">启用</span>{{else}}<span class="nps-badge nps-badge-offline">停用</span>{{end}}</td>
+                        <td class="nps-epoch" data-epoch="{{.ExpireAt}}">{{.ExpireAt}}</td>
+                        <td class="nps-bytes" data-bytes="{{.FlowIn}}">{{.FlowIn}}</td>
+                        <td class="nps-bytes" data-bytes="{{.FlowOut}}">{{.FlowOut}}</td>
+                        <td class="nps-bytes-limit" data-bytes="{{.FlowLimit}}">{{.FlowLimit}}</td>
+                        <td>{{.NowConn}} / {{.MaxConn}}</td>
+                        <td>{{.TotalConn}}</td>
+                        <td>{{.Rejected}}</td>
+                        <td>{{.Remark}}</td>
+                    </tr>
+                    {{else}}
+                    <tr><td colspan="10" class="text-center text-muted">暂无代理账号</td></tr>
+                    {{end}}
+                    </tbody>
+                </table>
+            </div>
+            <a class="btn btn-sm btn-white" href="{{.web_base_url}}/index/edit?id={{.t.Id}}"><i class="fa fa-edit"></i> 编辑账号与策略</a>
+        </div>
+    </section>
+
+    <section class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-violet"><i class="fa fa-bar-chart"></i></span>
+            <div class="nps-card-heading">
+                <h4>Top 目标</h4>
+                <p>按连接次数排序（仅统计通过认证的账号会话）</p>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div class="table-responsive">
+                <table class="table table-striped table-hover">
+                    <thead>
+                    <tr><th>目标地址</th><th>连接次数</th></tr>
+                    </thead>
+                    <tbody>
+                    {{range .info.targets}}
+                    <tr><td><code>{{.Addr}}</code></td><td>{{.Conns}}</td></tr>
+                    {{else}}
+                    <tr><td colspan="2" class="text-center text-muted">暂无访问记录</td></tr>
+                    {{end}}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+</div>
+
+<script>
+    (function () {
+        function fmtBytes(n) {
+            if (!n || n <= 0) { return '0 B'; }
+            var units = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+            while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+            return n.toFixed(n >= 100 || i === 0 ? 0 : 1) + ' ' + units[i];
+        }
+        $('.nps-bytes').each(function () {
+            var v = parseInt($(this).attr('data-bytes'), 10) || 0;
+            $(this).text(fmtBytes(v));
+        });
+        $('.nps-bytes-limit').each(function () {
+            var v = parseInt($(this).attr('data-bytes'), 10) || 0;
+            $(this).text(v > 0 ? fmtBytes(v) : '不限');
+        });
+        $('.nps-epoch').each(function () {
+            var e = parseInt($(this).attr('data-epoch'), 10) || 0;
+            if (!e) { $(this).text('永不过期'); return; }
+            var d = new Date(e * 1000);
+            var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+            $(this).text(d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()));
+        });
+    })();
+</script>

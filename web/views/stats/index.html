@@ -1,0 +1,187 @@
+<!-- 主机访问统计 -->
+<style>
+.stats-page .s-cards { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:12px; margin:14px 0 18px; }
+@media (max-width: 900px) { .stats-page .s-cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+.stats-page .s-card { background:#fff; border-radius:10px; padding:14px 16px; box-shadow:0 1px 3px rgba(16,24,40,.06); }
+.stats-page .s-card .num { font-size:22px; font-weight:700; color:#1F2933; line-height:1.2; }
+.stats-page .s-card .lbl { font-size:12px; color:#6b7280; margin-top:4px; }
+.stats-page .s-table { width:100%; border-collapse:collapse; font-size:13px; }
+.stats-page .s-table th { text-align:left; color:#6b7280; font-weight:600; padding:9px 8px; border-bottom:1px solid #eef1f5; white-space:nowrap; }
+.stats-page .s-table td { padding:9px 8px; border-bottom:1px solid #f3f5f8; vertical-align:top; color:#1F2933; }
+.stats-page .s-sub { font-size:12px; color:#6b7280; margin-top:2px; word-break:break-all; }
+.stats-page .s-badge { display:inline-block; padding:1px 8px; border-radius:9px; font-size:12px; margin-right:4px; }
+.stats-page .s-badge.c2 { background:#e8f6ef; color:#2E9E6B; }
+.stats-page .s-badge.c3 { background:#e8f0fd; color:#2F6FD0; }
+.stats-page .s-badge.c4 { background:#fdf3e3; color:#b9770e; }
+.stats-page .s-badge.c5 { background:#fdecea; color:#c0392b; }
+.stats-page .s-bars { display:flex; align-items:flex-end; gap:1px; height:34px; }
+.stats-page .s-bars i { display:block; width:3px; background:#2F6FD0; border-radius:1px; min-height:1px; opacity:.75; }
+.stats-page .s-empty { text-align:center; color:#9ca3af; padding:26px 10px; }
+</style>
+<div class="wrapper wrapper-content stats-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <h2><i class="fa fa-chart-bar"></i> 访问统计</h2>
+            <p>按域名主机实时统计 HTTP/HTTPS 请求数、状态码分布、进出流量、平均耗时、Top 来源 IP 与最近 60 分钟请求趋势（内存聚合，每 30 秒落盘）。</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <label class="nps-switch" style="display:inline-flex;align-items:center;margin:0 6px 0 0;">
+                <input type="checkbox" id="s_auto" checked>
+                <span class="nps-switch-ui"></span>
+                <span class="nps-switch-text" style="margin-left:8px;">每 15 秒自动刷新</span>
+            </label>
+            <button class="btn btn-white" type="button" onclick="loadStats(true)"><i class="fa fa-refresh"></i> 刷新</button>
+            <button class="btn btn-danger" type="button" onclick="resetStats()"><i class="fa fa-eraser"></i> 清空统计</button>
+        </div>
+    </div>
+
+    <div class="s-cards">
+        <div class="s-card"><div class="num" id="s_requests">0</div><div class="lbl">累计请求数</div></div>
+        <div class="s-card"><div class="num" id="s_errors" style="color:#c0392b;">0</div><div class="lbl">4xx / 5xx 请求</div></div>
+        <div class="s-card"><div class="num" id="s_out" style="color:#2E9E6B;">0</div><div class="lbl">回传流量（响应）</div></div>
+        <div class="s-card"><div class="num" id="s_in" style="color:#2F6FD0;">0</div><div class="lbl">接收流量（请求）</div></div>
+        <div class="s-card"><div class="num" id="s_hosts">0</div><div class="lbl">有访问记录的主机</div></div>
+    </div>
+
+    <div class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-globe"></i></span>
+            <div class="nps-card-heading">
+                <h4>按主机统计</h4>
+                <p>按请求数从高到低排序；趋势柱为最近 60 分钟每分钟请求数（左旧右新）。</p>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div style="overflow-x:auto;">
+                <table class="s-table">
+                    <thead>
+                    <tr>
+                        <th>主机</th>
+                        <th style="width:100px;">请求数</th>
+                        <th style="width:190px;">状态码分布</th>
+                        <th style="width:150px;">流量（入 / 出）</th>
+                        <th style="width:80px;">平均耗时</th>
+                        <th style="width:150px;">最近 60 分钟</th>
+                        <th style="width:170px;">Top 来源 IP</th>
+                        <th style="width:140px;">最近访问</th>
+                    </tr>
+                    </thead>
+                    <tbody id="s_tbody">
+                    <tr><td colspan="8" class="s-empty">正在加载…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+var STATS_BASE = "{{.web_base_url}}/stats";
+
+function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + " MB";
+    return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
+}
+
+function fmtNum(n) {
+    n = Number(n) || 0;
+    return n.toLocaleString();
+}
+
+function fmtTime(unix) {
+    if (!unix) return "-";
+    var d = new Date(unix * 1000);
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return (d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function barsHtml(series) {
+    var max = 1;
+    (series || []).forEach(function (v) { if (v > max) max = v; });
+    var html = '<div class="s-bars">';
+    (series || []).forEach(function (v) {
+        var h = Math.max(1, Math.round(v / max * 34));
+        html += '<i style="height:' + h + 'px;" title="' + v + ' 次/分钟"></i>';
+    });
+    html += '</div>';
+    return html;
+}
+
+function renderStats(data) {
+    var hosts = data.hosts || [];
+    var t = data.totals || {};
+    $("#s_requests").text(fmtNum(t.requests));
+    $("#s_errors").text(fmtNum((t.s4xx || 0) + (t.s5xx || 0)));
+    $("#s_out").text(fmtBytes(t.resp_bytes));
+    $("#s_in").text(fmtBytes(t.req_bytes));
+    $("#s_hosts").text(t.hosts || 0);
+
+    var tb = $("#s_tbody");
+    if (!hosts.length) {
+        tb.html('<tr><td colspan="8" class="s-empty">暂无访问记录，有待被代理主机收到请求后自动出现。</td></tr>');
+        return;
+    }
+    var html = "";
+    hosts.forEach(function (h) {
+        var badge = "";
+        if (h.status_2xx) badge += '<span class="s-badge c2">2xx ' + fmtNum(h.status_2xx) + "</span>";
+        if (h.status_3xx) badge += '<span class="s-badge c3">3xx ' + fmtNum(h.status_3xx) + "</span>";
+        if (h.status_4xx) badge += '<span class="s-badge c4">4xx ' + fmtNum(h.status_4xx) + "</span>";
+        if (h.status_5xx) badge += '<span class="s-badge c5">5xx ' + fmtNum(h.status_5xx) + "</span>";
+        if (!badge) badge = '<span class="s-sub">-</span>';
+        var ips = "";
+        (h.top_ips || []).forEach(function (x) {
+            ips += '<div class="s-sub">' + esc(x.ip) + " · " + fmtNum(x.count) + " 次</div>";
+        });
+        if (!ips) ips = '<span class="s-sub">-</span>';
+        html += "<tr>" +
+            "<td><b>" + esc(h.host || ("#" + h.host_id)) + '</b><div class="s-sub">主机 #' + h.host_id + "</div></td>" +
+            "<td>" + fmtNum(h.requests) + "</td>" +
+            "<td>" + badge + "</td>" +
+            '<td><div class="s-sub">入 ' + fmtBytes(h.req_bytes) + "</div><div class="s-sub">出 " + fmtBytes(h.resp_bytes) + "</div></td>" +
+            "<td>" + (h.avg_ms || 0) + " ms</td>" +
+            "<td>" + barsHtml(h.series || []) + "</td>" +
+            "<td>" + ips + "</td>" +
+            "<td>" + fmtTime(h.last_seen) + "</td>" +
+            "</tr>";
+    });
+    tb.html(html);
+}
+
+var statsTimer = null;
+function loadStats(showToast) {
+    $.ajax({ type: "GET", url: STATS_BASE + "/snapshot", dataType: "json" })
+        .done(function (res) {
+            if (res && res.status === 1) {
+                renderStats(res.data || {});
+                if (showToast === true) toastr.success("已刷新");
+            } else if (showToast === true) {
+                toastr.error((res && res.msg) || "加载失败");
+            }
+        }).fail(function () { if (showToast === true) toastr.error("请求失败，请检查网络"); });
+}
+
+function resetStats() {
+    if (!confirm("确定清空全部访问统计吗？该操作不可恢复。")) return;
+    $.ajax({ type: "POST", url: STATS_BASE + "/reset", dataType: "json" })
+        .done(function (res) {
+            if (res && res.status === 1) { toastr.success(res.msg || "已清空"); loadStats(false); }
+            else toastr.error((res && res.msg) || "操作失败");
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+$(function () {
+    loadStats(false);
+    statsTimer = setInterval(function () {
+        if ($("#s_auto").is(":checked") && !document.hidden) loadStats(false);
+    }, 15000);
+});
+</script>

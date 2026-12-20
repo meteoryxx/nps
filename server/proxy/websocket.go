@@ -123,9 +123,11 @@ func NewHttpReverseProxy(s *httpServer) *HttpReverseProxy {
 
 				lk = conn.NewLink("http", targetAddr, host.Client.Cnf.Crypt, host.Client.Cnf.Compress, r.RemoteAddr, host.Target.LocalProxy)
 				if target, err = s.bridge.SendLinkInfo(host.Client.Id, lk, nil); err != nil {
+					host.Target.MarkFailure(targetAddr)
 					logs.Notice("connect to target %s error %s", lk.Host, err)
 					return nil, NewHTTPError(http.StatusBadGateway, "Cannot connect to the server")
 				}
+				host.Target.MarkSuccess(targetAddr)
 				connClient = conn.GetConn(target, lk.Crypt, lk.Compress, host.Client.Rate, true)
 				return &flowConn{
 					ReadWriteCloser: connClient,
@@ -154,9 +156,11 @@ func NewHttpReverseProxy(s *httpServer) *HttpReverseProxy {
 
 		lk = conn.NewLink("tcp", targetAddr, host.Client.Cnf.Crypt, host.Client.Cnf.Compress, r.RemoteAddr, host.Target.LocalProxy)
 		if target, err = s.bridge.SendLinkInfo(host.Client.Id, lk, nil); err != nil {
+			host.Target.MarkFailure(targetAddr)
 			logs.Notice("connect to target %s error %s", lk.Host, err)
 			return nil, NewHTTPError(http.StatusBadGateway, "Cannot connect to the target")
 		}
+		host.Target.MarkSuccess(targetAddr)
 		connClient = conn.GetConn(target, lk.Crypt, lk.Compress, host.Client.Rate, true)
 		return &flowConn{
 			ReadWriteCloser: connClient,

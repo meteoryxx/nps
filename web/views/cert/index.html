@@ -1,0 +1,810 @@
+<!-- 证书管理（ACME 自动签发/续签 + 手动导入） -->
+<style>
+.cert-page .nps-page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.cert-stats { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:12px; margin:14px 0 18px; }
+@media (max-width: 900px) { .cert-stats { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+.cert-stat { background:#fff; border-radius:10px; padding:14px 16px; box-shadow:0 1px 3px rgba(16,24,40,.06); }
+.cert-stat .num { font-size:24px; font-weight:700; line-height:1.2; color:#1F2933; }
+.cert-stat .lbl { font-size:12px; color:#6b7280; margin-top:4px; }
+.cert-stat.s-valid .num { color:#2E9E6B; }
+.cert-stat.s-expiring .num { color:#E89A2B; }
+.cert-stat.s-error .num { color:#d9534f; }
+.cert-stat.s-issuing .num { color:#2F6FD0; }
+.cert-note { background:#F5F7FA; border-radius:8px; padding:10px 14px; font-size:13px; color:#4b5563; margin-bottom:14px; line-height:1.8; }
+.cert-note b { color:#1F2933; }
+.cert-table { width:100%; border-collapse:collapse; font-size:13px; }
+.cert-table th { text-align:left; color:#6b7280; font-weight:600; padding:10px 8px; border-bottom:1px solid #eef1f5; white-space:nowrap; }
+.cert-table td { padding:10px 8px; border-bottom:1px solid #f3f5f8; vertical-align:top; color:#1F2933; }
+.cert-table tr:last-child td { border-bottom:none; }
+.cert-badge { display:inline-block; padding:2px 9px; border-radius:10px; font-size:12px; line-height:1.6; white-space:nowrap; }
+.cert-badge.valid { background:#e8f6ef; color:#2E9E6B; }
+.cert-badge.expiring { background:#fdf3e3; color:#b9770e; }
+.cert-badge.expired, .cert-badge.error { background:#fdecea; color:#c0392b; }
+.cert-badge.issuing { background:#e8f0fd; color:#2F6FD0; }
+.cert-badge.pending { background:#f1f3f5; color:#6b7280; }
+.cert-domain { font-weight:600; word-break:break-all; }
+.cert-sub { color:#6b7280; font-size:12px; margin-top:2px; word-break:break-all; }
+.cert-err { color:#c0392b; font-size:12px; margin-top:4px; max-width:280px; word-break:break-all; }
+.cert-hosts { font-size:12px; color:#4b5563; line-height:1.7; word-break:break-all; }
+.cert-empty { text-align:center; color:#9ca3af; padding:30px 10px; }
+.cert-actions .btn { margin:0 3px 4px 0; padding:2px 9px; font-size:12px; }
+.cert-settings-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px 18px; }
+@media (max-width: 800px) { .cert-settings-grid { grid-template-columns:1fr; } }
+.cert-settings-grid .form-group { margin-bottom:6px; }
+.cert-settings-grid label { font-size:13px; margin-bottom:5px; display:block; color:#374151; }
+.cert-hint { font-size:12px; color:#6b7280; margin-top:5px; line-height:1.6; }
+.cert-host-list { max-height:320px; overflow:auto; border:1px solid #eef1f5; border-radius:8px; padding:6px 10px; }
+.cert-host-list label { display:block; font-weight:400; padding:6px 2px; margin:0; border-bottom:1px dashed #f0f2f5; cursor:pointer; }
+.cert-host-list label:last-child { border-bottom:none; }
+.cert-host-list input { margin-right:6px; }
+.cert-modal-wide .modal-dialog { width:640px; max-width:94vw; }
+</style>
+
+<div class="wrapper wrapper-content cert-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <h2><i class="fa fa-certificate"></i> 证书管理</h2>
+            <p>为域名代理申请并自动续签 Let's Encrypt 免费 HTTPS 证书（ACME HTTP-01 验证），也可导入手动证书统一管理并绑定到域名主机。</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" type="button" onclick="openIssueModal()"><i class="fa fa-plus"></i> 申请免费证书</button>
+            <button class="btn btn-white" type="button" onclick="openImportModal()"><i class="fa fa-upload"></i> 导入证书</button>
+            <button class="btn btn-white" type="button" onclick="openExportModal()"><i class="fa fa-file-archive"></i> 导出备份</button>
+            <button class="btn btn-white" type="button" onclick="openBackupImportModal()"><i class="fa fa-file-import"></i> 导入备份</button>
+        </div>
+    </div>
+
+    <div class="cert-stats">
+        <div class="cert-stat"><div class="num" id="stat_total">0</div><div class="lbl">证书总数</div></div>
+        <div class="cert-stat s-valid"><div class="num" id="stat_valid">0</div><div class="lbl">有效</div></div>
+        <div class="cert-stat s-expiring"><div class="num" id="stat_expiring">0</div><div class="lbl">即将到期</div></div>
+        <div class="cert-stat s-error"><div class="num" id="stat_error">0</div><div class="lbl">异常 / 已过期</div></div>
+        <div class="cert-stat s-issuing"><div class="num" id="stat_issuing">0</div><div class="lbl">签发中</div></div>
+    </div>
+
+    <div class="nps-card" style="margin-bottom:18px;">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-violet"><i class="fa fa-lock"></i></span>
+            <div class="nps-card-heading">
+                <h4>证书列表</h4>
+                <p>ACME 证书到期前会自动续签；也可在主机编辑页为域名主机选择这里托管的证书。</p>
+            </div>
+            <div class="nps-card-meta">
+                <button class="btn btn-white btn-sm" type="button" onclick="loadCerts(true)"><i class="fa fa-refresh"></i> 刷新</button>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div class="cert-note">
+                <b>申请前请确认：</b>① 域名的 A/AAAA 记录已解析到本服务器；
+                ② 外网可通过 <b>80 端口</b> 访问本机 nps 的 HTTP 代理端口（当前 http_proxy_port = <b>{{.httpProxyPort}}</b>，请确认端口映射/防火墙已放行）；
+                ③ 本服务器可访问 ACME 目录（默认 Let's Encrypt，可在下方设置中切换测试环境或自定义目录）。
+            </div>
+            <div id="cert_table_wrap">
+                <table class="cert-table">
+                    <thead>
+                    <tr>
+                        <th style="width:42px;">ID</th>
+                        <th>域名 / 名称</th>
+                        <th style="width:90px;">来源</th>
+                        <th>绑定主机</th>
+                        <th style="width:90px;">状态</th>
+                        <th style="width:170px;">到期时间</th>
+                        <th style="width:78px;">自动续期</th>
+                        <th style="width:270px;">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="cert_tbody">
+                    <tr><td colspan="8" class="cert-empty">正在加载…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-cog"></i></span>
+            <div class="nps-card-heading">
+                <h4>ACME 设置</h4>
+                <p>用于 Let's Encrypt 等 ACME 免费证书的账户注册与自动续签策略。</p>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div class="cert-settings-grid">
+                <div class="form-group">
+                    <label>联系邮箱（可选）</label>
+                    <input class="form-control" type="text" id="set_email" placeholder="admin@example.com">
+                    <div class="cert-hint">用于 ACME 账户注册与证书到期提醒，留空也可申请。</div>
+                </div>
+                <div class="form-group">
+                    <label>提前续签天数</label>
+                    <input class="form-control" type="number" min="1" max="60" id="set_renew_days" value="30">
+                    <div class="cert-hint">证书剩余有效期小于该天数时自动续签（默认 30 天，范围 1-60）。</div>
+                </div>
+                <div class="form-group">
+                    <label>自动检查间隔（分钟）</label>
+                    <input class="form-control" type="number" min="5" max="1440" id="set_check_interval" value="30">
+                    <div class="cert-hint">后台每隔多少分钟检查一次到期状态（范围 5-1440）。</div>
+                </div>
+                <div class="form-group">
+                    <label>自定义 ACME 目录（可选）</label>
+                    <input class="form-control" type="text" id="set_custom_dir" placeholder="留空使用 Let's Encrypt">
+                    <div class="cert-hint">当前生效目录：<span id="set_effective_dir">-</span></div>
+                </div>
+                <div class="form-group">
+                    <label>EAB KID（可选，ZeroSSL 等需要外部账户绑定的 CA）</label>
+                    <input class="form-control" type="text" id="set_eab_kid" placeholder="留空不启用 EAB">
+                </div>
+                <div class="form-group">
+                    <label>EAB HMAC Key</label>
+                    <input class="form-control" type="text" id="set_eab_hmac_key" placeholder="与 EAB KID 成对填写（base64url）">
+                </div>
+                <div class="form-group" style="grid-column:1 / -1;">
+                    <label>证书自动分发目录（可选，每行一个目录）</label>
+                    <textarea class="form-control" rows="2" id="set_deploy_dirs" placeholder="例如：/etc/nginx/certs&#10;签发/续签或手动分发成功后，会把 fullchain.pem 与 privkey.pem 复制到这些目录（相对路径基于 nps 运行目录）"></textarea>
+                    <div class="cert-hint">分发文件名固定为 fullchain.pem 与 privkey.pem，可直接供 nginx / apache / caddy 等引用。</div>
+                </div>
+                <div class="form-group" style="grid-column:1 / -1;">
+                    <label>分发后执行的重载命令（可选）</label>
+                    <input class="form-control" type="text" id="set_reload_cmd" placeholder="例如：nginx -s reload">
+                    <div class="cert-hint">填写后每次分发完成会执行该命令（Windows 经 cmd /C，Unix 经 /bin/sh -c，超时 30 秒）。</div>
+                </div>
+                <div class="form-group" style="grid-column:1 / -1;">
+                    <label class="nps-switch" style="display:inline-flex;align-items:center;">
+                        <input type="checkbox" id="set_staging">
+                        <span class="nps-switch-ui"></span>
+                        <span class="nps-switch-text" style="margin-left:10px;">使用 Let's Encrypt 测试环境（Staging，不签发受信任证书，仅用于调试）</span>
+                    </label>
+                </div>
+            </div>
+            <div style="margin-top:12px;">
+                <button class="btn btn-primary" type="button" onclick="saveSettings()"><i class="fa fa-save"></i> 保存设置</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 申请免费证书弹窗 -->
+<div class="modal fade" id="issueModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                <h4 class="modal-title">申请免费 HTTPS 证书</h4>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>域名（必填）</label>
+                    <input class="form-control" type="text" id="issue_domains" value="{{.prefillDomain}}" placeholder="example.com（多个域名用逗号或换行分隔）">
+                    <div class="cert-hint">支持多个域名（最多 20 个，将作为同一张证书的 SAN）。不支持通配符 *.domain 与 IP 地址。</div>
+                </div>
+                <div class="form-group">
+                    <label>备注名称（可选）</label>
+                    <input class="form-control" type="text" id="issue_name" placeholder="例如：官网证书">
+                </div>
+                <div class="form-group">
+                    <label>联系邮箱（可选）</label>
+                    <input class="form-control" type="text" id="issue_email" placeholder="默认使用上方 ACME 设置中的邮箱">
+                </div>
+                <div class="form-group">
+                    <label>绑定主机（可选）</label>
+                    <select class="form-control" id="issue_bind_host">
+                        <option value="0">暂不绑定，稍后在证书列表或主机编辑页绑定</option>
+                    </select>
+                    <div class="cert-hint">签发成功后，所选域名主机将自动使用该证书。</div>
+                </div>
+                <div class="form-group">
+                    <label class="nps-switch" style="display:inline-flex;align-items:center;">
+                        <input type="checkbox" id="issue_auto_renew" checked>
+                        <span class="nps-switch-ui"></span>
+                        <span class="nps-switch-text" style="margin-left:10px;">到期前自动续签</span>
+                    </label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-white" data-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="issue_submit_btn" onclick="submitIssue()">开始申请</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 导入证书弹窗 -->
+<div class="modal fade" id="importModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                <h4 class="modal-title">导入已有证书</h4>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>备注名称（可选）</label>
+                    <input class="form-control" type="text" id="import_name" placeholder="例如：商业证书">
+                </div>
+                <div class="form-group">
+                    <label>证书内容（PEM，含完整证书链）</label>
+                    <textarea class="form-control" rows="6" id="import_cert" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>私钥内容（PEM）</label>
+                    <textarea class="form-control" rows="5" id="import_key" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+                </div>
+                <div class="cert-hint">导入后会解析证书域名与有效期，可在列表中查看并绑定到主机；手动导入的证书到期前需自行重新导入。</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-white" data-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="import_submit_btn" onclick="submitImport()">导入</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 绑定主机弹窗 -->
+<div class="modal fade cert-modal-wide" id="bindModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                <h4 class="modal-title">绑定主机 <span id="bind_cert_title"></span></h4>
+            </div>
+            <div class="modal-body">
+                <div class="cert-hint" style="margin-bottom:8px;">勾选要使用该证书的域名主机（同一张证书可绑定多个主机，保存后对应主机的 HTTPS 将立即改用此证书）。</div>
+                <div class="cert-host-list" id="bind_host_list">正在加载…</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-white" data-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" onclick="submitBind()">保存绑定</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 诊断弹窗 -->
+<div class="modal fade cert-modal-wide" id="diagModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                <h4 class="modal-title">一键诊断 <span id="diag_title"></span></h4>
+            </div>
+            <div class="modal-body">
+                <div id="diag_body" style="font-size:13px;">正在诊断…</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-white" data-dismiss="modal">关闭</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 修改域名弹窗 -->
+<div class="modal fade" id="domainsModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                <h4 class="modal-title">修改证书域名 <span id="domains_title"></span></h4>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>域名列表（多个域名用逗号或换行分隔）</label>
+                    <textarea class="form-control" rows="4" id="domains_input" placeholder="example.com&#10;www.example.com"></textarea>
+                    <div class="cert-hint">保存后将立即按新域名列表重新签发（SAN 增删）；不支持通配符与 IP 地址，最多 20 个域名。</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-white" data-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" onclick="submitDomains()">保存并重签</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 导出备份弹窗 -->
+<div class="modal fade" id="exportModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                <h4 class="modal-title">导出加密证书备份</h4>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>设置加密密码（至少 6 位）</label>
+                    <input class="form-control" type="password" id="export_password" placeholder="用于加密导出文件，导入时需要输入同一密码">
+                    <div class="cert-hint">导出内容：全部托管证书（含私钥）、ACME 账户密钥与分发设置，使用 PBKDF2 + AES-256-GCM 加密（.npsenc 文件）。</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-white" data-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" onclick="submitExport()">导出</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 导入备份弹窗 -->
+<div class="modal fade" id="backupImportModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                <h4 class="modal-title">导入加密证书备份</h4>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>备份文件（.npsenc）</label>
+                    <input class="form-control" type="file" id="backup_file">
+                </div>
+                <div class="form-group">
+                    <label>解密密码</label>
+                    <input class="form-control" type="password" id="backup_password" placeholder="导出时设置的密码">
+                    <div class="cert-hint">已存在相同域名组合的证书会自动跳过，不会覆盖本机现有证书。</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-white" data-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="backup_import_btn" onclick="submitBackupImport()">导入</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+var CERT_BASE = "{{.web_base_url}}/cert";
+var certsCache = [];
+var hostsCache = [];
+var settingsFilled = false;
+var pollTimer = null;
+var bindingCertId = 0;
+
+function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function fmtTime(unix) {
+    if (!unix) return "-";
+    var d = new Date(unix * 1000);
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
+function statusInfo(status) {
+    switch (status) {
+        case "valid": return { text: "有效", cls: "valid" };
+        case "expiring": return { text: "即将到期", cls: "expiring" };
+        case "expired": return { text: "已过期", cls: "expired" };
+        case "issuing": return { text: "签发中", cls: "issuing" };
+        case "error": return { text: "失败", cls: "error" };
+        default: return { text: "待签发", cls: "pending" };
+    }
+}
+
+function renderCerts(data) {
+    var certs = data.certs || [];
+    certsCache = certs;
+    var s = data.summary || {};
+    $("#stat_total").text(s.total || 0);
+    $("#stat_valid").text(s.valid || 0);
+    $("#stat_expiring").text(s.expiring || 0);
+    $("#stat_error").text((s.error || 0) + (s.expired || 0));
+    $("#stat_issuing").text(s.issuing || 0);
+
+    var settings = data.settings || {};
+    if (!settingsFilled) {
+        $("#set_email").val(settings.email || "");
+        $("#set_renew_days").val(settings.renew_before_days || 30);
+        $("#set_check_interval").val(settings.check_interval_minutes || 30);
+        $("#set_custom_dir").val(settings.custom_directory_url || "");
+        $("#set_staging").prop("checked", !!settings.use_staging);
+        $("#set_eab_kid").val(settings.eab_kid || "");
+        $("#set_eab_hmac_key").val(settings.eab_hmac_key || "");
+        $("#set_deploy_dirs").val(settings.deploy_dirs || "");
+        $("#set_reload_cmd").val(settings.reload_cmd || "");
+        settingsFilled = true;
+    }
+    $("#set_effective_dir").text(data.directory_url || "-");
+
+    var tb = $("#cert_tbody");
+    if (!certs.length) {
+        tb.html('<tr><td colspan="8" class="cert-empty">暂无托管证书，点击右上角「申请免费证书」为域名申请 Let\'s Encrypt 证书。</td></tr>');
+        return;
+    }
+    var html = "";
+    certs.forEach(function (c) {
+        var st = statusInfo(c.status);
+        var domains = (c.domains || [c.domain]).join(", ");
+        var sourceText = c.source === "acme" ? "自动签发" : "手动导入";
+        var hostsHtml = "未绑定";
+        if (c.bound_hosts && c.bound_hosts.length) {
+            hostsHtml = c.bound_hosts.map(function (h) {
+                return "#" + h.id + " " + esc(h.host || "");
+            }).join("<br>");
+        }
+        var expireHtml = c.expires_at ? (fmtTime(c.expires_at) + '<div class="cert-sub">' + (c.remaining_days > 0 ? "剩余 " + c.remaining_days + " 天" : "不足 1 天") + "</div>") : "-";
+        var errHtml = c.error ? '<div class="cert-err" title="' + esc(c.error) + '">' + esc(c.error) + "</div>" : "";
+        var renewHtml = "";
+        if (c.source === "acme") {
+            renewHtml = '<label class="nps-switch" style="margin:0;">' +
+                '<input type="checkbox" ' + (c.auto_renew ? "checked" : "") + ' onchange="toggleAutoRenew(' + c.id + ', this.checked)">' +
+                '<span class="nps-switch-ui"></span></label>';
+        } else {
+            renewHtml = '<span class="cert-sub">-</span>';
+        }
+        var actions = "";
+        if (c.source === "acme") {
+            var disabled = (c.status === "issuing") ? " disabled" : "";
+            actions += '<button class="btn btn-white btn-sm" type="button"' + disabled + ' onclick="renewCert(' + c.id + ')" title="重新签发/续签"><i class="fa fa-refresh"></i> ' + (c.status === "issuing" ? "签发中" : "续签") + "</button>";
+        }
+        actions += '<button class="btn btn-white btn-sm" type="button" onclick="openBindModal(' + c.id + ')" title="绑定到域名主机"><i class="fa fa-link"></i> 绑定</button>';
+        actions += '<button class="btn btn-white btn-sm" type="button" onclick="diagnoseCert(' + c.id + ')" title="一键诊断"><i class="fa fa-stethoscope"></i> 诊断</button>';
+        if (c.source === "acme") {
+            actions += '<button class="btn btn-white btn-sm" type="button" onclick="openDomainsModal(' + c.id + ')" title="修改证书域名并重签"><i class="fa fa-pencil"></i> 域名</button>';
+        }
+        if (c.has_prev) {
+            actions += '<button class="btn btn-white btn-sm" type="button" onclick="rollbackCert(' + c.id + ')" title="回滚到上一版证书（可再次点击切回）"><i class="fa fa-undo"></i> 回滚</button>';
+        }
+        actions += '<button class="btn btn-white btn-sm" type="button" onclick="deployCertNow(' + c.id + ')" title="立即复制到分发目录并执行重载命令"><i class="fa fa-share-square"></i> 分发</button>';
+        actions += '<button class="btn btn-danger btn-sm" type="button" onclick="deleteCert(' + c.id + ')" title="删除证书"><i class="fa fa-trash"></i></button>';
+
+        html += "<tr>" +
+            "<td>" + c.id + "</td>" +
+            '<td><div class="cert-domain">' + esc(c.domain) + '</div><div class="cert-sub">' + (c.name && c.name !== c.domain ? esc(c.name) + " · " : "") + esc(domains) + "</div>" + errHtml + "</td>" +
+            "<td>" + sourceText + "</td>" +
+            '<td class="cert-hosts">' + hostsHtml + "</td>" +
+            '<td><span class="cert-badge ' + st.cls + '">' + st.text + "</span></td>" +
+            "<td>" + expireHtml + "</td>" +
+            "<td>" + renewHtml + "</td>" +
+            '<td class="cert-actions">' + actions + "</td>" +
+            "</tr>";
+    });
+    tb.html(html);
+}
+
+function schedulePoll(hasIssuing) {
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = setTimeout(function () { loadCerts(false); }, hasIssuing ? 2000 : 30000);
+}
+
+function loadCerts(showToast) {
+    return $.ajax({
+        type: "POST",
+        url: CERT_BASE + "/list",
+        dataType: "json"
+    }).done(function (res) {
+        if (!res || res.status !== 1) {
+            if (showToast !== false) toastr.error((res && res.msg) || "加载证书列表失败");
+            schedulePoll(false);
+            return;
+        }
+        var data = res.data || {};
+        renderCerts(data);
+        var hasIssuing = ((data.summary || {}).issuing || 0) > 0;
+        schedulePoll(hasIssuing);
+        if (showToast === true) toastr.success("已刷新");
+    }).fail(function () {
+        if (showToast === true) toastr.error("请求证书列表失败");
+        schedulePoll(false);
+    });
+}
+
+function loadHosts(callback) {
+    $.ajax({ type: "POST", url: CERT_BASE + "/hosts", dataType: "json" }).done(function (res) {
+        if (res && res.status === 1) {
+            hostsCache = res.data || [];
+            if (callback) callback(hostsCache);
+        } else if (callback) callback([]);
+    }).fail(function () { if (callback) callback([]); });
+}
+
+function fillIssueHosts() {
+    loadHosts(function (hosts) {
+        var sel = $("#issue_bind_host");
+        sel.empty().append($("<option>").val("0").text("暂不绑定，稍后在证书列表或主机编辑页绑定"));
+        hosts.forEach(function (h) {
+            var label = "#" + h.id + " " + h.host + " (" + (h.scheme || "all") + ")" + (h.cert_id > 0 ? " - 已绑定证书 #" + h.cert_id : "");
+            sel.append($("<option>").val(h.id).text(label));
+        });
+    });
+}
+
+function openIssueModal() {
+    if (!$("#issue_domains").val()) {
+        var firstHost = hostsCache.length ? hostsCache[0].host : "";
+        if (firstHost) $("#issue_domains").val(firstHost);
+    }
+    fillIssueHosts();
+    $("#issueModal").modal("show");
+}
+
+function openImportModal() {
+    $("#import_name").val("");
+    $("#import_cert").val("");
+    $("#import_key").val("");
+    $("#importModal").modal("show");
+}
+
+function submitIssue() {
+    var domains = $.trim($("#issue_domains").val());
+    if (!domains) { toastr.warning("请填写域名"); return; }
+    var btn = $("#issue_submit_btn");
+    if (btn.prop("disabled")) return;
+    btn.prop("disabled", true);
+    $.ajax({
+        type: "POST",
+        url: CERT_BASE + "/issue",
+        dataType: "json",
+        data: {
+            domains: domains,
+            name: $.trim($("#issue_name").val()),
+            email: $.trim($("#issue_email").val()),
+            bind_host_id: $("#issue_bind_host").val() || "0",
+            auto_renew: $("#issue_auto_renew").is(":checked") ? "1" : "0"
+        }
+    }).done(function (res) {
+        btn.prop("disabled", false);
+        if (res && res.status === 1) {
+            toastr.success(res.msg || "已提交申请");
+            $("#issueModal").modal("hide");
+            $("#issue_domains").val("");
+            $("#issue_name").val("");
+            loadCerts(false);
+        } else {
+            toastr.error((res && res.msg) || "申请失败");
+        }
+    }).fail(function () {
+        btn.prop("disabled", false);
+        toastr.error("请求失败，请检查网络");
+    });
+}
+
+function submitImport() {
+    var certPem = $("#import_cert").val();
+    var keyPem = $("#import_key").val();
+    if (!$.trim(certPem) || !$.trim(keyPem)) { toastr.warning("请粘贴证书内容与私钥内容"); return; }
+    var btn = $("#import_submit_btn");
+    if (btn.prop("disabled")) return;
+    btn.prop("disabled", true);
+    $.ajax({
+        type: "POST",
+        url: CERT_BASE + "/upload",
+        dataType: "json",
+        data: { name: $.trim($("#import_name").val()), cert_pem: certPem, key_pem: keyPem }
+    }).done(function (res) {
+        btn.prop("disabled", false);
+        if (res && res.status === 1) {
+            toastr.success(res.msg || "导入成功");
+            $("#importModal").modal("hide");
+            loadCerts(false);
+        } else {
+            toastr.error((res && res.msg) || "导入失败");
+        }
+    }).fail(function () {
+        btn.prop("disabled", false);
+        toastr.error("请求失败，请检查网络");
+    });
+}
+
+function renewCert(id) {
+    if (!confirm("确定立即为该证书执行签发/续签吗？\n签发期间请确保域名解析到本机且 80 端口可达。")) return;
+    $.ajax({ type: "POST", url: CERT_BASE + "/issue", dataType: "json", data: { id: id } }).done(function (res) {
+        if (res && res.status === 1) {
+            toastr.success(res.msg || "已开始续签");
+            loadCerts(false);
+        } else {
+            toastr.error((res && res.msg) || "操作失败");
+        }
+    }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function deleteCert(id) {
+    if (!confirm("确定删除证书 #" + id + " 吗？\n删除后绑定的域名主机将解除绑定（手动证书文件仍保留原路径内容）。")) return;
+    $.ajax({ type: "POST", url: CERT_BASE + "/delete", dataType: "json", data: { id: id } }).done(function (res) {
+        if (res && res.status === 1) {
+            toastr.success("删除成功");
+            loadCerts(false);
+        } else {
+            toastr.error((res && res.msg) || "删除失败");
+        }
+    }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function toggleAutoRenew(id, checked) {
+    $.ajax({ type: "POST", url: CERT_BASE + "/autorenew", dataType: "json", data: { id: id, auto_renew: checked ? "1" : "0" } })
+        .done(function (res) {
+            if (res && res.status === 1) toastr.success("已保存自动续期设置");
+            else { toastr.error((res && res.msg) || "保存失败"); loadCerts(false); }
+        }).fail(function () { toastr.error("请求失败，请检查网络"); loadCerts(false); });
+}
+
+function openBindModal(certId) {
+    bindingCertId = certId;
+    var cert = null;
+    certsCache.forEach(function (c) { if (c.id === certId) cert = c; });
+    $("#bind_cert_title").text(cert ? ("#" + cert.id + " " + (cert.domain || "")) : ("#" + certId));
+    var box = $("#bind_host_list");
+    box.html("正在加载…");
+    $("#bindModal").modal("show");
+    loadHosts(function (hosts) {
+        if (!hosts.length) { box.html('<div class="cert-empty">暂无域名主机记录</div>'); return; }
+        var html = "";
+        hosts.forEach(function (h) {
+            var checked = (h.cert_id === certId) ? " checked" : "";
+            var title = "#" + h.id + " " + esc(h.host) + " [" + esc(h.scheme || "all") + "]" +
+                (h.cert_id > 0 && h.cert_id !== certId ? "（当前绑定证书 #" + h.cert_id + "，保存后将改绑）" : "");
+            html += '<label style="display:block;"><input type="checkbox" class="bind-host-cb" value="' + h.id + '"' + checked + "> " + title + "</label>";
+        });
+        box.html(html);
+    });
+}
+
+function submitBind() {
+    var ids = [];
+    $("#bind_host_list .bind-host-cb:checked").each(function () { ids.push($(this).val()); });
+    $.ajax({
+        type: "POST",
+        url: CERT_BASE + "/bind",
+        dataType: "json",
+        data: { id: bindingCertId, host_ids: ids.join(",") }
+    }).done(function (res) {
+        if (res && res.status === 1) {
+            toastr.success(res.msg || "绑定已保存");
+            $("#bindModal").modal("hide");
+            loadCerts(false);
+        } else {
+            toastr.error((res && res.msg) || "保存失败");
+        }
+    }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function saveSettings() {
+    $.ajax({
+        type: "POST",
+        url: CERT_BASE + "/settings",
+        dataType: "json",
+        data: {
+            email: $.trim($("#set_email").val()),
+            renew_before_days: $("#set_renew_days").val(),
+            check_interval_minutes: $("#set_check_interval").val(),
+            custom_directory_url: $.trim($("#set_custom_dir").val()),
+            use_staging: $("#set_staging").is(":checked") ? "1" : "0",
+            eab_kid: $.trim($("#set_eab_kid").val()),
+            eab_hmac_key: $.trim($("#set_eab_hmac_key").val()),
+            deploy_dirs: $("#set_deploy_dirs").val(),
+            reload_cmd: $.trim($("#set_reload_cmd").val())
+        }
+    }).done(function (res) {
+        if (res && res.status === 1) {
+            settingsFilled = false;
+            toastr.success(res.msg || "设置已保存");
+            loadCerts(false);
+        } else {
+            toastr.error((res && res.msg) || "保存失败");
+        }
+    }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function diagCertHtml(res) {
+    if (!res || res.status !== 1) return '<div class="cert-err">' + esc((res && res.msg) || "诊断失败") + '</div>';
+    var d = res.data || {};
+    var items = d.items || [];
+    if (!items.length) return '<div class="cert-empty">无诊断结果</div>';
+    var html = "";
+    items.forEach(function (it) {
+        var cls = it.ok ? (it.warning ? "expiring" : "valid") : "error";
+        var label = it.ok ? (it.warning ? "警告" : "通过") : "异常";
+        html += '<div style="padding:8px 0;border-bottom:1px solid #f3f5f8;">' +
+            '<div><span class="cert-badge ' + cls + '">' + label + '</span> <b>' + esc(it.name || it.key) + '</b></div>' +
+            '<div class="cert-sub" style="margin-top:4px;white-space:pre-wrap;">' + esc(it.message || "") + '</div>' +
+            (it.detail ? '<div class="cert-sub" style="white-space:pre-wrap;word-break:break-all;">' + esc(it.detail) + '</div>' : '') +
+            '</div>';
+    });
+    return html;
+}
+
+function diagnoseCert(id) {
+    $("#diag_title").text("#" + id);
+    $("#diag_body").html("正在诊断，请稍候…（包含文件校验、DNS 解析、ACME 连通性、HTTP-01 回调与 HTTPS 握手，可能需要 10~30 秒）");
+    $("#diagModal").modal("show");
+    $.ajax({ type: "POST", url: CERT_BASE + "/diagnose", dataType: "json", data: { id: id } })
+        .done(function (res) { $("#diag_body").html(diagCertHtml(res)); })
+        .fail(function () { $("#diag_body").html('<div class="cert-err">请求失败，请检查网络</div>'); });
+}
+
+function openDomainsModal(id) {
+    var cert = null;
+    certsCache.forEach(function (c) { if (c.id === id) cert = c; });
+    if (!cert) { toastr.error("证书不存在"); return; }
+    $("#domains_title").text("#" + id + " " + (cert.domain || ""));
+    $("#domains_input").val((cert.domains || [cert.domain]).join("\n"));
+    $("#domainsModal").modal("show");
+}
+
+function submitDomains() {
+    var id = parseInt(($("#domains_title").text().match(/#(\d+)/) || [0, 0])[1], 10);
+    var domains = $.trim($("#domains_input").val());
+    if (!domains) { toastr.warning("请填写域名"); return; }
+    if (!confirm("确定按新域名列表重新签发吗？\n签发期间请确保各域名已解析到本机且 80 端口可达。")) return;
+    $.ajax({ type: "POST", url: CERT_BASE + "/updatedomains", dataType: "json", data: { id: id, domains: domains } })
+        .done(function (res) {
+            if (res && res.status === 1) {
+                toastr.success(res.msg || "已提交重签");
+                $("#domainsModal").modal("hide");
+                loadCerts(false);
+            } else toastr.error((res && res.msg) || "操作失败");
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function rollbackCert(id) {
+    if (!confirm("确定把证书 #" + id + " 回滚到上一版吗？\n回滚后当前版本会保留为上一版，可再次点击切换。")) return;
+    $.ajax({ type: "POST", url: CERT_BASE + "/rollback", dataType: "json", data: { id: id } })
+        .done(function (res) {
+            if (res && res.status === 1) { toastr.success(res.msg || "已回滚"); loadCerts(false); }
+            else toastr.error((res && res.msg) || "回滚失败");
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function deployCertNow(id) {
+    $.ajax({ type: "POST", url: CERT_BASE + "/deploy", dataType: "json", data: { id: id } })
+        .done(function (res) {
+            if (res && res.status === 1) toastr.success(res.msg || "分发完成");
+            else toastr.error((res && res.msg) || "分发失败");
+            loadCerts(false);
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function openExportModal() {
+    $("#export_password").val("");
+    $("#exportModal").modal("show");
+}
+
+function submitExport() {
+    var pw = $.trim($("#export_password").val());
+    if (pw.length < 6) { toastr.warning("请设置至少 6 位的导出密码"); return; }
+    var form = $('<form method="post" action="' + CERT_BASE + '/export" style="display:none;"></form>');
+    form.append($('<input type="hidden" name="password">').val(pw));
+    $("body").append(form);
+    form.submit();
+    setTimeout(function () { form.remove(); }, 1500);
+    $("#exportModal").modal("hide");
+    toastr.info("已开始导出，请留意浏览器下载的文件（导入时需要同一密码）");
+}
+
+function openBackupImportModal() {
+    $("#backup_file").val("");
+    $("#backup_password").val("");
+    $("#backupImportModal").modal("show");
+}
+
+function submitBackupImport() {
+    var f = $("#backup_file")[0].files[0];
+    var pw = $.trim($("#backup_password").val());
+    if (!f) { toastr.warning("请选择备份文件（.npsenc）"); return; }
+    if (!pw) { toastr.warning("请输入解密密码"); return; }
+    var btn = $("#backup_import_btn");
+    if (btn.prop("disabled")) return;
+    btn.prop("disabled", true);
+    var fd = new FormData();
+    fd.append("file", f);
+    fd.append("password", pw);
+    $.ajax({
+        type: "POST", url: CERT_BASE + "/import", data: fd, processData: false, contentType: false, dataType: "json"
+    }).done(function (res) {
+        btn.prop("disabled", false);
+        if (res && res.status === 1) {
+            toastr.success(res.msg || "导入完成");
+            $("#backupImportModal").modal("hide");
+            loadCerts(false);
+        } else toastr.error((res && res.msg) || "导入失败");
+    }).fail(function () {
+        btn.prop("disabled", false);
+        toastr.error("请求失败，请检查网络");
+    });
+}
+
+$(function () {
+    loadCerts(false);
+});
+</script>

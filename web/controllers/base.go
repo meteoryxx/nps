@@ -9,17 +9,135 @@ import (
 
 	"ehang.io/nps/bridge"
 
+	"ehang.io/nps/lib/apitoken"
+	"ehang.io/nps/lib/audit"
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/crypt"
 	"ehang.io/nps/lib/file"
+	"ehang.io/nps/lib/proxyauth"
 	"ehang.io/nps/server"
 	"github.com/astaxie/beego"
+	"github.com/astaxie/beego/context"
 )
 
 type BaseController struct {
 	beego.Controller
 	controllerName string
 	actionName     string
+	apiAuth        bool
+	tokenView      apitoken.View
+}
+
+// clientIPOf 返回真实连接来源 IP（不信任 X-Forwarded-For，避免伪造来源绕过 Token 的 IP 白名单）。
+func clientIPOf(ctx *context.Context) string {
+	return proxyauth.SourceIP(ctx.Request.RemoteAddr)
+}
+
+// isReadOnlyMethod 判断请求方法是否为只读方法（只读 Token 只允许这些方法）。
+func isReadOnlyMethod(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "GET", "HEAD", "OPTIONS":
+		return true
+	}
+	return false
+}
+
+// formProvided 判断请求里是否带了该参数（用于「不传不改」的更新语义）。
+func formProvided(ctx *context.Context, key string) bool {
+	if ctx.Request.Form == nil {
+		_ = ctx.Request.ParseForm()
+	}
+	if _, ok := ctx.Request.Form[key]; ok {
+		return true
+	}
+	return ctx.Input.Query(key) != ""
+}
+
+// formProvided 判断请求里是否带了该参数。
+func (s *BaseController) formProvided(key string) bool {
+	return formProvided(s.Ctx, key)
+}
+
+// tryAPIToken 校验 API Token（X-API-Token 请求头或 api_token 查询参数）。
+// 携带了无效、已过期或来源 IP 不在白名单内的 Token 时直接返回 401 并中止执行。
+func (s *BaseController) tryAPIToken() bool {
+	token := strings.TrimSpace(s.Ctx.Input.Header("X-API-Token"))
+	if token == "" {
+		token = strings.TrimSpace(s.GetString("api_token"))
+	}
+	if token == "" {
+		return false
+	}
+	view, err := apitoken.GetManager().VerifyView(token, clientIPOf(s.Ctx))
+	if err != nil {
+		s.Ctx.Output.SetStatus(401)
+		s.Data["json"] = map[string]interface{}{"status": 0, "msg": err.Error()}
+		s.ServeJSON()
+		s.StopRun()
+		return false
+	}
+	s.tokenView = view
+	return true
+}
+
+// IsAdmin 当前请求是否具备管理员权限（管理员会话 / 根口令签名 / API Token）。
+func (s *BaseController) IsAdmin() bool {
+	if s.apiAuth {
+		return true
+	}
+	v := s.GetSession("isAdmin")
+	if v == nil {
+		return true
+	}
+	if b, ok := v.(bool); ok {
+		return b
+	}
+	return true
+}
+
+// denyIfNotAdminJSON 非管理员时返回 JSON 错误。
+func (s *BaseController) denyIfNotAdminJSON() bool {
+	if s.IsAdmin() {
+		return false
+	}
+	s.Data["json"] = map[string]interface{}{"status": 0, "msg": "无权限：仅管理员可执行此操作"}
+	s.ServeJSON()
+	return true
+}
+
+// requirePost 仅允许 POST 请求。
+func (s *BaseController) requirePost() bool {
+	if s.Ctx.Request.Method == "POST" {
+		return true
+	}
+	s.Data["json"] = map[string]interface{}{"status": 0, "msg": "仅支持 POST 请求"}
+	s.ServeJSON()
+	return false
+}
+
+func (s *BaseController) actorName() string {
+	if s.apiAuth {
+		if s.tokenView.Name != "" {
+			return "api-token:" + s.tokenView.Name
+		}
+		return "api-token"
+	}
+	if u, ok := s.GetSession("username").(string); ok && u != "" {
+		return u
+	}
+	return "admin"
+}
+
+// auditLog 记录一条操作审计日志。
+func (s *BaseController) auditLog(action, target, detail string) {
+	audit.GetLogger().Log(audit.Entry{
+		Time:   time.Now().Unix(),
+		Actor:  s.actorName(),
+		Action: action,
+		Target: target,
+		Detail: detail,
+		IP:     s.Ctx.Input.IP(),
+	})
 }
 
 // 初始化参数
@@ -34,32 +152,47 @@ func (s *BaseController) Prepare() {
 		return
 	}
 
-	// web api verify
-	// param 1 is md5(authKey+Current timestamp)
-	// param 2 is timestamp (It's limited to 20 seconds.)
-	md5Key := s.getEscapeString("auth_key")
-	timestamp := s.GetIntNoErr("timestamp")
-	configKey := beego.AppConfig.String("auth_key")
-	if configKey == "" {
-		configKey = crypt.GetRandomString(64)
-	}
-	timeNowUnix := time.Now().Unix()
-	if !(md5Key != "" && (math.Abs(float64(timeNowUnix-int64(timestamp))) <= 20) && (crypt.Md5(configKey+strconv.Itoa(timestamp)) == md5Key)) {
-		if s.GetSession("auth") != true {
-			s.Redirect(LoginPath(), 302)
+	// API Token 认证（X-API-Token 请求头或 api_token 查询参数）
+	s.apiAuth = s.tryAPIToken()
+	if s.apiAuth {
+		s.Data["isAdmin"] = true
+		s.Data["api_auth"] = true
+		// 只读 Token 只能调用查询接口
+		if s.tokenView.IsReadOnly() && !isReadOnlyMethod(s.Ctx.Request.Method) {
+			s.Ctx.Output.SetStatus(403)
+			s.Data["json"] = map[string]interface{}{"status": 0, "msg": apitoken.ErrTokenReadOnly.Error()}
+			s.ServeJSON()
+			s.StopRun()
+			return
 		}
 	} else {
-		s.SetSession("isAdmin", true)
-		s.Data["isAdmin"] = true
-	}
-	if s.GetSession("isAdmin") != nil && !s.GetSession("isAdmin").(bool) {
-		s.Ctx.Input.SetData("client_id", s.GetSession("clientId").(int))
-		s.Ctx.Input.SetParam("client_id", strconv.Itoa(s.GetSession("clientId").(int)))
-		s.Data["isAdmin"] = false
-		s.Data["username"] = s.GetSession("username")
-		s.CheckUserAuth()
-	} else {
-		s.Data["isAdmin"] = true
+		// web api verify
+		// param 1 is md5(authKey+Current timestamp)
+		// param 2 is timestamp (It's limited to 20 seconds.)
+		md5Key := s.getEscapeString("auth_key")
+		timestamp := s.GetIntNoErr("timestamp")
+		configKey := beego.AppConfig.String("auth_key")
+		if configKey == "" {
+			configKey = crypt.GetRandomString(64)
+		}
+		timeNowUnix := time.Now().Unix()
+		if !(md5Key != "" && (math.Abs(float64(timeNowUnix-int64(timestamp))) <= 20) && (crypt.Md5(configKey+strconv.Itoa(timestamp)) == md5Key)) {
+			if s.GetSession("auth") != true {
+				s.Redirect(LoginPath(), 302)
+			}
+		} else {
+			s.SetSession("isAdmin", true)
+			s.Data["isAdmin"] = true
+		}
+		if s.GetSession("isAdmin") != nil && !s.GetSession("isAdmin").(bool) {
+			s.Ctx.Input.SetData("client_id", s.GetSession("clientId").(int))
+			s.Ctx.Input.SetParam("client_id", strconv.Itoa(s.GetSession("clientId").(int)))
+			s.Data["isAdmin"] = false
+			s.Data["username"] = s.GetSession("username")
+			s.CheckUserAuth()
+		} else {
+			s.Data["isAdmin"] = true
+		}
 	}
 	s.Data["allow_user_login"], _ = beego.AppConfig.Bool("allow_user_login")
 	s.Data["allow_flow_limit"], _ = beego.AppConfig.Bool("allow_flow_limit")

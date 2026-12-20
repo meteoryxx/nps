@@ -1,0 +1,385 @@
+<!-- 系统运维：一键体检、配置备份/恢复、API Token、操作审计 -->
+<style>
+.sys-page .y-checks { margin-top:6px; }
+.sys-page .y-check { display:flex; gap:10px; padding:9px 0; border-bottom:1px solid #f3f5f8; font-size:13px; align-items:flex-start; }
+.sys-page .y-check:last-child { border-bottom:none; }
+.sys-page .y-check .y-dot { flex:none; margin-top:3px; width:18px; text-align:center; }
+.sys-page .y-tag { display:inline-block; padding:1px 8px; border-radius:9px; font-size:12px; }
+.sys-page .y-tag.ok { background:#e8f6ef; color:#2E9E6B; }
+.sys-page .y-tag.warn { background:#fdf3e3; color:#b9770e; }
+.sys-page .y-tag.fail { background:#fdecea; color:#c0392b; }
+.sys-page .y-table { width:100%; border-collapse:collapse; font-size:13px; }
+.sys-page .y-table th { text-align:left; color:#6b7280; font-weight:600; padding:8px; border-bottom:1px solid #eef1f5; white-space:nowrap; }
+.sys-page .y-table td { padding:8px; border-bottom:1px solid #f3f5f8; vertical-align:top; color:#1F2933; word-break:break-all; }
+.sys-page .y-sub { font-size:12px; color:#6b7280; margin-top:3px; word-break:break-all; }
+.sys-page .y-empty { text-align:center; color:#9ca3af; padding:20px 10px; }
+.sys-page .y-token-box { display:none; margin-top:10px; background:#f0f7ff; border-radius:8px; padding:10px 12px; font-size:13px; word-break:break-all; }
+.sys-page .y-token-box code { color:#1F2933; font-weight:600; }
+</style>
+<div class="wrapper wrapper-content sys-page">
+    <div class="nps-page-head">
+        <div class="nps-page-head-text">
+            <h2><i class="fa fa-heartbeat"></i> 系统运维</h2>
+            <p>一键体检（端口/客户端/证书/通知/配置目录）、配置打包备份与安全恢复、开放 API Token 管理，以及管理员操作审计日志。</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" type="button" id="diag_btn" onclick="runDiag()"><i class="fa fa-stethoscope"></i> 开始体检</button>
+        </div>
+    </div>
+
+    <div class="nps-card" style="margin-bottom:18px;">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-stethoscope"></i></span>
+            <div class="nps-card-heading">
+                <h4>一键体检</h4>
+                <p>检查程序版本、关键端口监听、客户端在线数、代理配置、HTTPS 证书状态、消息提醒配置、配置目录与运行资源。</p>
+            </div>
+            <div class="nps-card-meta" id="diag_summary" style="font-size:13px;color:#6b7280;"></div>
+        </div>
+        <div class="nps-card-body">
+            <div class="y-checks" id="diag_checks"><div class="y-empty">点击右上角「开始体检」查看系统状态</div></div>
+        </div>
+    </div>
+
+    <div class="nps-card" style="margin-bottom:18px;">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-violet"><i class="fa fa-file-archive"></i></span>
+            <div class="nps-card-heading">
+                <h4>配置备份与恢复</h4>
+                <p>备份内容为 nps 运行目录下的 conf 文件夹（nps.conf、客户端/隧道/域名数据、托管证书与 ACME 账户、通知与 Token 配置）。</p>
+            </div>
+            <div class="nps-card-meta">
+                <a class="btn btn-white btn-sm" href="{{.web_base_url}}/system/backup" onclick="return confirm('将下载包含私钥与配置的 zip 备份，请妥善保管。继续吗？');"><i class="fa fa-download"></i> 下载配置备份</a>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                <input type="file" id="restore_file" accept=".zip" class="form-control" style="max-width:340px;height:34px;padding:4px 8px;">
+                <button class="btn btn-danger" type="button" id="restore_btn" onclick="restoreBackup()"><i class="fa fa-upload"></i> 上传并恢复配置</button>
+                <span class="y-sub" style="margin-top:0;">恢复前会自动把当前配置备份到运行目录 backups/ 下；恢复完成后需要重启 nps 才能生效。</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="nps-card" style="margin-bottom:18px;">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-amber"><i class="fa fa-key"></i></span>
+            <div class="nps-card-heading">
+                <h4>开放 API Token</h4>
+                <p>用于脚本/自动化调用管理接口，请求时携带请求头 <code>X-API-Token: &lt;令牌&gt;</code>（或参数 <code>api_token</code>）；令牌只保存 SHA-256 哈希，明文仅在创建时显示一次。可按需设置<b>只读权限</b>、<b>到期时间</b>与<b>来源 IP 白名单</b>：只读令牌只能调用查询接口（GET），写操作返回 403；已过期或来源 IP 不匹配的令牌返回 401。</p>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
+                <div>
+                    <label class="y-sub" style="margin:0 0 4px;">名称</label>
+                    <input class="form-control" type="text" id="token_name" placeholder="令牌备注名称（例如：监控脚本）" style="max-width:240px;">
+                </div>
+                <div>
+                    <label class="y-sub" style="margin:0 0 4px;">权限</label>
+                    <select class="form-control" id="token_scope" style="max-width:140px;">
+                        <option value="readwrite">读写</option>
+                        <option value="readonly">只读</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="y-sub" style="margin:0 0 4px;">到期日期（留空=永久）</label>
+                    <input class="form-control" type="date" id="token_expire" style="max-width:170px;">
+                </div>
+                <div style="flex:1;min-width:220px;">
+                    <label class="y-sub" style="margin:0 0 4px;">来源 IP 白名单（每行一个 IP 或 CIDR，留空=不限制）</label>
+                    <textarea class="form-control" id="token_ip" rows="2" placeholder="例如：10.0.0.0/8&#10;192.168.1.5"></textarea>
+                </div>
+                <div>
+                    <button class="btn btn-primary" type="button" id="token_create_btn" onclick="createToken()"><i class="fa fa-plus"></i> 创建 Token</button>
+                    <button class="btn btn-white" type="button" onclick="loadTokens()"><i class="fa fa-refresh"></i> 刷新</button>
+                </div>
+            </div>
+            <div class="y-token-box" id="token_box"></div>
+            <div id="token_edit_box" style="display:none;margin:12px 0;padding:12px;background:#f7f9fc;border-radius:8px;">
+                <input type="hidden" id="token_edit_id">
+                <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+                    <div>
+                        <label class="y-sub" style="margin:0 0 4px;">名称</label>
+                        <input class="form-control" type="text" id="token_edit_name" style="max-width:220px;">
+                    </div>
+                    <div>
+                        <label class="y-sub" style="margin:0 0 4px;">权限</label>
+                        <select class="form-control" id="token_edit_scope" style="max-width:140px;">
+                            <option value="readwrite">读写</option>
+                            <option value="readonly">只读</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="y-sub" style="margin:0 0 4px;">到期日期（留空=永久）</label>
+                        <input class="form-control" type="date" id="token_edit_expire" style="max-width:170px;">
+                    </div>
+                    <div style="flex:1;min-width:220px;">
+                        <label class="y-sub" style="margin:0 0 4px;">来源 IP 白名单（每行一个 IP 或 CIDR，留空=不限制）</label>
+                        <textarea class="form-control" id="token_edit_ip" rows="2"></textarea>
+                    </div>
+                    <div>
+                        <button class="btn btn-primary" type="button" onclick="saveTokenEdit()"><i class="fa fa-save"></i> 保存</button>
+                        <button class="btn btn-white" type="button" onclick="closeTokenEdit()">取消</button>
+                    </div>
+                </div>
+            </div>
+            <table class="y-table" style="margin-top:10px;">
+                <thead>
+                <tr>
+                    <th style="width:56px;">ID</th>
+                    <th style="width:160px;">名称</th>
+                    <th>令牌前缀</th>
+                    <th style="width:80px;">权限</th>
+                    <th style="width:150px;">到期时间</th>
+                    <th style="width:160px;">来源 IP 白名单</th>
+                    <th style="width:150px;">创建时间</th>
+                    <th style="width:150px;">最近使用</th>
+                    <th style="width:120px;">最近使用 IP</th>
+                    <th style="width:90px;">操作</th>
+                </tr>
+                </thead>
+                <tbody id="token_tbody"><tr><td colspan="10" class="y-empty">正在加载…</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="nps-card">
+        <div class="nps-card-head">
+            <span class="nps-card-ico nps-ico-blue"><i class="fa fa-history"></i></span>
+            <div class="nps-card-heading">
+                <h4>操作审计日志</h4>
+                <p>最近 200 条管理员与 API Token 的关键操作（证书管理、主机变更、通知与系统设置等），完整日志见 conf/audit.log。</p>
+            </div>
+            <div class="nps-card-meta">
+                <button class="btn btn-white btn-sm" type="button" onclick="loadAudit()"><i class="fa fa-refresh"></i> 刷新</button>
+            </div>
+        </div>
+        <div class="nps-card-body">
+            <div style="overflow-x:auto;">
+                <table class="y-table">
+                    <thead>
+                    <tr>
+                        <th style="width:150px;">时间</th>
+                        <th style="width:110px;">操作者</th>
+                        <th style="width:130px;">动作</th>
+                        <th style="width:120px;">对象</th>
+                        <th>详情</th>
+                        <th style="width:120px;">来源 IP</th>
+                    </tr>
+                    </thead>
+                    <tbody id="audit_tbody"><tr><td colspan="6" class="y-empty">正在加载…</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+var SYS_BASE = "{{.web_base_url}}/system";
+
+function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function fmtTime(unix) {
+    if (!unix) return "-";
+    var d = new Date(unix * 1000);
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function runDiag() {
+    var btn = $("#diag_btn");
+    if (btn.prop("disabled")) return;
+    btn.prop("disabled", true);
+    $("#diag_checks").html('<div class="y-empty">正在体检，请稍候…</div>');
+    $.ajax({ type: "GET", url: SYS_BASE + "/diag", dataType: "json" })
+        .done(function (res) {
+            btn.prop("disabled", false);
+            if (!res || res.status !== 1) { $("#diag_checks").html('<div class="y-empty">体检失败: ' + esc((res && res.msg) || "") + '</div>'); return; }
+            var d = res.data || {};
+            var checks = d.checks || [];
+            $("#diag_summary").html('<span class="y-tag ok">通过 ' + (d.ok || 0) + '</span> <span class="y-tag warn">警告 ' + (d.warning || 0) + '</span> <span class="y-tag fail">异常 ' + (d.failed || 0) + '</span>');
+            var html = "";
+            checks.forEach(function (c) {
+                var cls = c.ok ? (c.warning ? "warn" : "ok") : "fail";
+                var label = c.ok ? (c.warning ? "警告" : "通过") : "异常";
+                html += '<div class="y-check">' +
+                    '<div class="y-dot"><span class="y-tag ' + cls + '">' + label + '</span></div>' +
+                    '<div><b>' + esc(c.name) + '</b><div class="y-sub">' + esc(c.message || "") + '</div>' +
+                    (c.detail ? '<div class="y-sub">' + esc(c.detail) + '</div>' : "") + '</div>' +
+                    '</div>';
+            });
+            $("#diag_checks").html(html || '<div class="y-empty">无体检结果</div>');
+        }).fail(function () {
+            btn.prop("disabled", false);
+            $("#diag_checks").html('<div class="y-empty">请求失败，请检查网络或登录状态</div>');
+        });
+}
+
+function restoreBackup() {
+    var f = $("#restore_file")[0].files[0];
+    if (!f) { toastr.warning("请先选择备份 zip 文件"); return; }
+    if (!confirm("确定用该备份覆盖当前配置吗？\n恢复前会自动备份当前配置到 backups/ 目录，恢复完成后需要重启 nps 才能生效。")) return;
+    var btn = $("#restore_btn");
+    if (btn.prop("disabled")) return;
+    btn.prop("disabled", true);
+    var fd = new FormData();
+    fd.append("file", f);
+    $.ajax({ type: "POST", url: SYS_BASE + "/restore", data: fd, processData: false, contentType: false, dataType: "json" })
+        .done(function (res) {
+            btn.prop("disabled", false);
+            if (res && res.status === 1) { toastr.success(res.msg || "恢复完成"); }
+            else toastr.error((res && res.msg) || "恢复失败");
+        }).fail(function () { btn.prop("disabled", false); toastr.error("请求失败，请检查网络"); });
+}
+
+var tokenCache = {};
+
+function tokenScopeTag(scope) {
+    if (scope === "readonly") return '<span class="y-tag warn">只读</span>';
+    return '<span class="y-tag ok">读写</span>';
+}
+
+function fmtDateInput(unix) {
+    if (!unix) return "";
+    var d = new Date(unix * 1000);
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+}
+
+function expireFromDate(dateStr) {
+    if (!dateStr) return 0;
+    var d = new Date(dateStr + "T23:59:59");
+    if (isNaN(d.getTime())) return 0;
+    return Math.floor(d.getTime() / 1000);
+}
+
+function loadTokens() {
+    $.ajax({ type: "GET", url: SYS_BASE + "/tokenlist", dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) { $("#token_tbody").html('<tr><td colspan="10" class="y-empty">' + esc((res && res.msg) || "加载失败") + '</td></tr>'); return; }
+            var list = res.data || [];
+            tokenCache = {};
+            if (!list.length) { $("#token_tbody").html('<tr><td colspan="10" class="y-empty">暂无 API Token</td></tr>'); return; }
+            var html = "";
+            list.forEach(function (t) {
+                tokenCache[t.id] = t;
+                html += "<tr>" +
+                    "<td>" + t.id + "</td>" +
+                    "<td>" + esc(t.name) + "</td>" +
+                    "<td><code>" + esc(t.prefix) + "…</code></td>" +
+                    "<td>" + tokenScopeTag(t.scope) + "</td>" +
+                    "<td>" + (t.expire_at ? fmtTime(t.expire_at) + (t.expired ? ' <span class="y-tag fail">已过期</span>' : "") : "永久") + "</td>" +
+                    "<td>" + esc(t.ip_whitelist ? String(t.ip_whitelist).replace(/\n/g, ", ") : "不限制") + "</td>" +
+                    "<td>" + fmtTime(t.created_at) + "</td>" +
+                    "<td>" + (t.last_used_at ? fmtTime(t.last_used_at) : "-") + "</td>" +
+                    "<td>" + esc(t.last_ip || "-") + "</td>" +
+                    '<td><button class="btn btn-white btn-xs" type="button" onclick="openTokenEdit(' + t.id + ')"><i class="fa fa-pencil"></i></button> ' +
+                    '<button class="btn btn-danger btn-xs" type="button" onclick="deleteToken(' + t.id + ')"><i class="fa fa-trash"></i></button></td>' +
+                    "</tr>";
+            });
+            $("#token_tbody").html(html);
+        }).fail(function () { $("#token_tbody").html('<tr><td colspan="10" class="y-empty">请求失败</td></tr>'); });
+}
+
+function openTokenEdit(id) {
+    var t = tokenCache[id];
+    if (!t) { toastr.warning("请先刷新列表"); return; }
+    $("#token_edit_id").val(t.id);
+    $("#token_edit_name").val(t.name || "");
+    $("#token_edit_scope").val(t.scope === "readonly" ? "readonly" : "readwrite");
+    $("#token_edit_expire").val(fmtDateInput(t.expire_at));
+    $("#token_edit_ip").val(t.ip_whitelist || "");
+    $("#token_edit_box").show();
+}
+
+function closeTokenEdit() {
+    $("#token_edit_box").hide();
+}
+
+function saveTokenEdit() {
+    var name = $.trim($("#token_edit_name").val());
+    if (!name) { toastr.warning("请填写令牌备注名称"); return; }
+    var data = {
+        id: $("#token_edit_id").val(),
+        name: name,
+        scope: $("#token_edit_scope").val(),
+        expire_at: String(expireFromDate($("#token_edit_expire").val())),
+        ip_whitelist: $("#token_edit_ip").val()
+    };
+    $.ajax({ type: "POST", url: SYS_BASE + "/tokenupdate", data: data, dataType: "json" })
+        .done(function (res) {
+            if (res && res.status === 1) { toastr.success(res.msg || "已保存"); closeTokenEdit(); loadTokens(); loadAudit(); }
+            else toastr.error((res && res.msg) || "保存失败");
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function createToken() {
+    var name = $.trim($("#token_name").val());
+    if (!name) { toastr.warning("请填写令牌备注名称"); return; }
+    var btn = $("#token_create_btn");
+    if (btn.prop("disabled")) return;
+    btn.prop("disabled", true);
+    var data = {
+        name: name,
+        scope: $("#token_scope").val(),
+        expire_at: String(expireFromDate($("#token_expire").val())),
+        ip_whitelist: $("#token_ip").val()
+    };
+    $.ajax({ type: "POST", url: SYS_BASE + "/tokencreate", data: data, dataType: "json" })
+        .done(function (res) {
+            btn.prop("disabled", false);
+            if (res && res.status === 1) {
+                $("#token_name").val("");
+                $("#token_expire").val("");
+                $("#token_ip").val("");
+                var box = $("#token_box");
+                box.show().html("新令牌已创建（仅显示一次，请立即保存）：<br><code>" + esc(res.token) + "</code>");
+                toastr.success(res.msg || "创建成功");
+                loadTokens();
+                loadAudit();
+            } else {
+                toastr.error((res && res.msg) || "创建失败");
+            }
+        }).fail(function () { btn.prop("disabled", false); toastr.error("请求失败，请检查网络"); });
+}
+
+function deleteToken(id) {
+    if (!confirm("确定删除 Token #" + id + " 吗？使用该令牌的脚本将立即失效。")) return;
+    $.ajax({ type: "POST", url: SYS_BASE + "/tokendelete", data: { id: id }, dataType: "json" })
+        .done(function (res) {
+            if (res && res.status === 1) { toastr.success("已删除"); loadTokens(); loadAudit(); }
+            else toastr.error((res && res.msg) || "删除失败");
+        }).fail(function () { toastr.error("请求失败，请检查网络"); });
+}
+
+function loadAudit() {
+    $.ajax({ type: "GET", url: SYS_BASE + "/audit", data: { limit: 200 }, dataType: "json" })
+        .done(function (res) {
+            if (!res || res.status !== 1) { $("#audit_tbody").html('<tr><td colspan="6" class="y-empty">' + esc((res && res.msg) || "加载失败") + '</td></tr>'); return; }
+            var list = res.data || [];
+            if (!list.length) { $("#audit_tbody").html('<tr><td colspan="6" class="y-empty">暂无审计记录</td></tr>'); return; }
+            var html = "";
+            list.forEach(function (e) {
+                html += "<tr>" +
+                    "<td>" + fmtTime(e.time) + "</td>" +
+                    "<td>" + esc(e.actor || "-") + "</td>" +
+                    "<td><code>" + esc(e.action || "") + "</code></td>" +
+                    "<td>" + esc(e.target || "") + "</td>" +
+                    "<td>" + esc(e.detail || "") + "</td>" +
+                    "<td>" + esc(e.ip || "") + "</td>" +
+                    "</tr>";
+            });
+            $("#audit_tbody").html(html);
+        }).fail(function () { $("#audit_tbody").html('<tr><td colspan="6" class="y-empty">请求失败</td></tr>'); });
+}
+
+$(function () {
+    runDiag();
+    loadTokens();
+    loadAudit();
+});
+</script>

@@ -3,6 +3,7 @@ package file
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -170,6 +171,58 @@ func (s *DbUtils) SaveGlobal(t *Glob) error {
 	notifyGlobalConfigUpdate()
 
 	return nil
+}
+
+// globalUpdateLock 串行化全局配置的读-改-写，避免并发保存互相覆盖（如自动加白与页面保存同时发生）。
+var globalUpdateLock sync.Mutex
+
+// UpdateGlobal 在锁保护下基于当前全局配置副本执行 mutate 并持久化，
+// 保留未在 mutate 中触碰的字段（服务地址、ID 水位、自动加白开关等）。
+func (s *DbUtils) UpdateGlobal(mutate func(g *Glob)) error {
+	globalUpdateLock.Lock()
+	defer globalUpdateLock.Unlock()
+	var next Glob
+	if g := s.JsonDb.Global; g != nil {
+		next = *g
+	}
+	// 深拷贝名单切片，避免修改与并发读取共享底层数组
+	next.WhiteIpList = append(AccessList(nil), next.WhiteIpList...)
+	next.BlackIpList = append(AccessList(nil), next.BlackIpList...)
+	next.MacList = append(AccessList(nil), next.MacList...)
+	mutate(&next)
+	// 合并并发增长中的 ID 水位，防止被旧副本回退
+	if t := atomic.LoadInt32(&s.JsonDb.TaskIncreaseId); t > next.TaskIncreaseId {
+		next.TaskIncreaseId = t
+	}
+	if c := atomic.LoadInt32(&s.JsonDb.ClientIncreaseId); c > next.ClientIncreaseId {
+		next.ClientIncreaseId = c
+	}
+	if h := atomic.LoadInt32(&s.JsonDb.HostIncreaseId); h > next.HostIncreaseId {
+		next.HostIncreaseId = h
+	}
+	return s.SaveGlobal(&next)
+}
+
+// AddGlobalWhiteIp 将 IP 追加到全局 IP 白名单（已存在或格式非法时跳过），返回是否新增。
+func (s *DbUtils) AddGlobalWhiteIp(ip, remark string) bool {
+	ip = strings.TrimSpace(ip)
+	if ip == "" || net.ParseIP(ip) == nil {
+		return false
+	}
+	added := false
+	_ = s.UpdateGlobal(func(g *Glob) {
+		for _, e := range g.WhiteIpList {
+			if strings.EqualFold(strings.TrimSpace(e.Value), ip) {
+				return
+			}
+		}
+		g.WhiteIpList = append(g.WhiteIpList, AccessEntry{Value: ip, Remark: remark})
+		added = true
+	})
+	if added {
+		logs.Info("全局白名单已自动添加客户端 IP: %s (%s)", ip, remark)
+	}
+	return added
 }
 
 func (s *DbUtils) DelTask(id int) error {

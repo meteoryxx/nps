@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"ehang.io/nps/bridge"
 	"ehang.io/nps/lib/common"
 	"ehang.io/nps/lib/conn"
 	"ehang.io/nps/lib/file"
+	"ehang.io/nps/lib/proxyauth"
 	"ehang.io/nps/server/connection"
 	"ehang.io/nps/web"
 	"github.com/astaxie/beego"
@@ -147,6 +149,15 @@ func ProcessTunnel(c *conn.Conn, s *TunnelModeServer) error {
 
 // http proxy
 func ProcessHttp(c *conn.Conn, s *TunnelModeServer) error {
+	// 隧道级来源 IP 白名单（空白名单表示不限制），优先于全局白名单与账号认证
+	if !allowSource(s.task, c.RemoteAddr().String()) {
+		logs.Warn("http proxy connection from %s denied by proxy ip whitelist, task id %d", c.RemoteAddr(), s.task.Id)
+		drainConn(c.Conn, 300*time.Millisecond)
+		_, _ = c.Write([]byte("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+		c.Close()
+		return errors.New("source ip denied by proxy ip whitelist")
+	}
+
 	// rewriteAbsURI 将请求行中的绝对 URI（GET http://host/path）改写为
 	// origin-form（GET /path），符合 RFC 7230 代理行为，否则上游服务器会 404
 	rewriteAbsURI := func(rb []byte) []byte {
@@ -166,7 +177,8 @@ func ProcessHttp(c *conn.Conn, s *TunnelModeServer) error {
 	}
 
 	// 优先检查访问地址是否在全局白名单内，如果在白名单内则跳过所有验证
-	if IsGlobalWhiteIp(c.RemoteAddr().String()) {
+	// 全局白名单 IP 原本跳过所有验证；需要账号认证的隧道不再跳过（防止绕过强制认证）
+	if IsGlobalWhiteIp(c.RemoteAddr().String()) && !requireAccountAuth(s.task) {
 		_, addr, rb, err, r := c.GetHost()
 		if err != nil {
 			c.Close()
@@ -206,10 +218,36 @@ func ProcessHttp(c *conn.Conn, s *TunnelModeServer) error {
 		logs.Info(err)
 		return err
 	}
-	// Authenticate before establishing CONNECT tunnel (fixes auth-after-200 bug).
-	if err := s.proxyAuth(r, c, s.task.Client.Cnf.U, s.task.Client.Cnf.P); err != nil {
+	// 认证：独立代理账号体系优先，其次沿用客户端级用户名密码（必须在回复 CONNECT 200 之前）。
+	var sess *proxyauth.Session
+	if proxyAccountsExist(s.task) {
+		if sess, err = s.authAccountRequest(r, c); err != nil {
+			logs.Warn("http proxy account auth failed, task id %d, remote %s: %v", s.task.Id, c.Conn.RemoteAddr(), err)
+			return err
+		}
+	} else if err := s.proxyAuth(r, c, s.task.Client.Cnf.U, s.task.Client.Cnf.P); err != nil {
 		logs.Warn("http proxy auth failed, client %d, remote %s: %v", s.task.Client.Id, c.Conn.RemoteAddr(), err)
 		return err
+	}
+	// 服务端出网代理的目标防滥用检查（内网/回环/保留地址与 nps 自身端口）
+	// 域名会先解析再校验，dialAddr 才是实际拨号地址
+	dialAddr, derr := egressTarget(s.task, addr)
+	if derr != nil {
+		logs.Warn("http proxy target %s denied by proxy policy, task id %d: %v", addr, s.task.Id, derr)
+		_, _ = c.Write([]byte("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+		if sess != nil {
+			sess.Close()
+		}
+		c.Close()
+		return derr
+	}
+	if sess != nil {
+		// 计量连接：统计字节数，并在连接关闭时释放并发槽位
+		c.Conn = sess.Wrap(c.Conn)
+		if len(rb) > 0 {
+			sess.AddFlow(int64(len(rb)), 0)
+		}
+		sess.RecordTarget(addr)
 	}
 	if r.Method == "CONNECT" {
 		if _, err := c.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
@@ -228,5 +266,5 @@ func ProcessHttp(c *conn.Conn, s *TunnelModeServer) error {
 		return errors.New("destination denied by dest acl")
 	}
 	logs.Info("http proxy request, method %s, host %s, client %d, remote %s", r.Method, addr, s.task.Client.Id, c.Conn.RemoteAddr())
-	return s.DealClient(c, s.task.Client, addr, rb, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, nil, nil)
+	return s.DealClient(c, s.task.Client, dialAddr, rb, common.CONN_TCP, nil, s.task.Client.Flow, s.task.Target.LocalProxy, nil, nil)
 }
